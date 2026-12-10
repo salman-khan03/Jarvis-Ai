@@ -19,7 +19,7 @@ jarvis > 17.5% of 2,340 is 409.5.
 Jarvis needs Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone <your-repo-url> jarvis
+git clone https://github.com/salman-khan03/Jarvis-Ai.git jarvis
 ```
 
 ```bash
@@ -109,7 +109,7 @@ docker run --rm -it -e ANTHROPIC_API_KEY -v jarvis-home:/home/jarvis/.jarvis jar
 ```
 
 The image runs as a non-root user, and the volume keeps notes between runs.
-Released images are published to `ghcr.io/<owner>/<repo>`.
+Released images are published to `ghcr.io/salman-khan03/jarvis-ai`.
 
 ## Develop
 
@@ -155,3 +155,7 @@ uv version --bump minor
 ```bash
 git commit -am "Release v$(uv version --short)" && git tag "v$(uv version --short)" && git push --follow-tags
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
