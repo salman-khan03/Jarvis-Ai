@@ -54,7 +54,7 @@ jobs:
 
   docker:
     name: Publish image to GHCR
-    needs: ci
+    needs: build # only after the tag has been checked against the package version
     runs-on: ubuntu-latest
     permissions:
       contents: read
