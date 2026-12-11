@@ -12,7 +12,7 @@ import anthropic
 from jarvis import __version__
 from jarvis.assistant import Jarvis, JarvisError, Reply
 from jarvis.config import ConfigError, Settings
-from jarvis.memory_store import MemoryStore, MemoryStoreError
+from jarvis.memory_store import MemoryStoreError, NoteStore, open_store
 from jarvis.tools import ToolOutcome, ToolRegistry, default_tools
 
 CHAT_HELP = """\
@@ -63,14 +63,28 @@ def describe_api_error(exc: anthropic.AnthropicError) -> str:
     return f"Claude API error: {exc}"
 
 
-def format_notes(store: MemoryStore) -> str:
+def explain_failure(exc: BaseException) -> str | None:
+    """A user-facing message for a failed turn, or None if `exc` is a bug to re-raise."""
+    if isinstance(exc, anthropic.AnthropicError):
+        return describe_api_error(exc)
+    if isinstance(exc, (JarvisError, MemoryStoreError)):
+        return f"Error: {exc}"
+    # The SDK raises a plain TypeError, before any request, when it finds no credentials.
+    if isinstance(exc, TypeError) and "authentication method" in str(exc):
+        return NO_CREDENTIALS
+    return None
+
+
+def format_notes(store: NoteStore) -> str:
     notes = store.search(limit=1000)
     if not notes:
         return "Jarvis has no notes yet."
     return "\n".join(f"[{n.id}] ({n.created_at}) {n.text}" for n in notes)
 
 
-def make_jarvis(settings: Settings, client: Any, out: TextIO, err: TextIO) -> Jarvis:
+def make_jarvis(
+    store: NoteStore, settings: Settings, client: Any, out: TextIO, err: TextIO
+) -> Jarvis:
     def on_text(text: str) -> None:
         out.write(text)
         out.flush()
@@ -80,7 +94,6 @@ def make_jarvis(settings: Settings, client: Any, out: TextIO, err: TextIO) -> Ja
         err.write(f"\n  [tool: {name} - {status}]\n")
         err.flush()
 
-    store = MemoryStore(settings.memory_path)
     return Jarvis(
         client, settings, ToolRegistry(default_tools(store)), on_text=on_text, on_tool=on_tool
     )
@@ -90,17 +103,11 @@ def _ask_once(jarvis: Jarvis, prompt: str, out: TextIO, err: TextIO) -> Reply | 
     """Run one exchange; print any error and return None if it failed."""
     try:
         reply = jarvis.ask(prompt)
-    except anthropic.AnthropicError as exc:
-        err.write(f"\n{describe_api_error(exc)}\n")
-        return None
-    except (JarvisError, MemoryStoreError) as exc:
-        err.write(f"\nError: {exc}\n")
-        return None
-    except TypeError as exc:
-        # The SDK raises a plain TypeError, before any request, when it finds no credentials.
-        if "authentication method" not in str(exc):
+    except Exception as exc:
+        message = explain_failure(exc)
+        if message is None:
             raise
-        err.write(f"\n{NO_CREDENTIALS}\n")
+        err.write(f"\n{message}\n")
         return None
     if reply.refused:
         err.write(f"\n{REFUSAL_NOTICE}\n")
@@ -111,7 +118,7 @@ def _ask_once(jarvis: Jarvis, prompt: str, out: TextIO, err: TextIO) -> Reply | 
 
 def run_chat(
     jarvis: Jarvis,
-    store: MemoryStore,
+    store: NoteStore,
     out: TextIO,
     err: TextIO,
     read_line: Callable[[str], str] = input,
@@ -160,10 +167,10 @@ def main(
 
     try:
         settings = Settings.from_env()
+        store = open_store(settings)
     except ConfigError as exc:
         err.write(f"Configuration error: {exc}\n")
         return 2
-    store = MemoryStore(settings.memory_path)
 
     if args.command == "notes":
         try:
@@ -173,7 +180,7 @@ def main(
             return 1
         return 0
 
-    jarvis = make_jarvis(settings, client or anthropic.Anthropic(), out, err)
+    jarvis = make_jarvis(store, settings, client or anthropic.Anthropic(), out, err)
     if args.command == "ask":
         reply = _ask_once(jarvis, " ".join(args.prompt), out, err)
         return 0 if reply is not None and not reply.refused else 1

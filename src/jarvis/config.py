@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -26,6 +26,8 @@ class Settings:
     effort: Effort = DEFAULT_EFFORT
     max_tokens: int = DEFAULT_MAX_TOKENS
     home: Path = Path.home() / ".jarvis"
+    # Postgres URL for notes (e.g. a Neon database). Contains a password, so never shown.
+    database_url: str | None = field(default=None, repr=False)
 
     @property
     def memory_path(self) -> Path:
@@ -51,9 +53,17 @@ class Settings:
 
         home = Path(env["JARVIS_HOME"]).expanduser() if env.get("JARVIS_HOME") else cls.home
 
+        database_url = env.get("JARVIS_DATABASE_URL", "").strip() or None
+        if database_url is not None and not database_url.startswith(
+            ("postgres://", "postgresql://")
+        ):
+            # Don't echo the value: it may contain a password.
+            raise ConfigError("JARVIS_DATABASE_URL must start with postgresql:// or postgres://")
+
         return cls(
             model=env.get("JARVIS_MODEL", "").strip() or DEFAULT_MODEL,
             effort=effort,
             max_tokens=max_tokens,
             home=home,
+            database_url=database_url,
         )

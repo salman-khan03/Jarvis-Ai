@@ -1,11 +1,14 @@
 # Jarvis
 
-Personal assistant CLI on the Claude API (Python, uv, src layout).
+Personal assistant on the Claude API (Python, uv, src layout): a CLI and a Streamlit web app
+(`webapp/streamlit_app.py`). Notes go to `~/.jarvis/memory.json`, or to Postgres when
+`JARVIS_DATABASE_URL` is set.
 
 ## Commands
 
-- Install: `uv sync`
-- Test: `uv run pytest --cov` (coverage must stay at or above 85%)
+- Install: `uv sync --all-extras` (the tests need the `web` and `postgres` extras)
+- Test: `uv run pytest --cov` (coverage must stay at or above 85%). Set
+  `JARVIS_TEST_DATABASE_URL` to a scratch Postgres database to run the Postgres note-store tests too.
 - Lint and types: `uv run ruff check . && uv run ruff format --check . && uv run mypy`
 
 All three must pass before a change is done; CI runs the same commands.
@@ -17,4 +20,6 @@ All three must pass before a change is done; CI runs the same commands.
 - `Jarvis.history` is append-only: pass each assistant `response.content` back unchanged, and roll back
   to the turn's checkpoint on refusal or error. Never edit or drop earlier blocks.
 - Validate every tool input with its pydantic model before running the handler.
+- When a runtime or `web` dependency changes, update `webapp/requirements.txt` too: Community Cloud
+  installs that file, and `tests/test_web.py` fails if it misses a package.
 - Keep `uv.lock` in sync (`uv lock`) when dependencies change; CI uses `uv sync --locked`.

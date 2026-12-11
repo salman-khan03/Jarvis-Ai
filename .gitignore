@@ -16,3 +16,6 @@ htmlcov/
 
 # Local secrets and settings
 .env
+
+# Streamlit secrets (copy from the .example file)
+**/.streamlit/secrets.toml

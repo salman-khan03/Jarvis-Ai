@@ -1,4 +1,4 @@
-"""A small persistent note store backed by a JSON file."""
+"""Long-term notes: the store interface, the JSON-file store, and choosing a store."""
 
 from __future__ import annotations
 
@@ -9,6 +9,12 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+from jarvis.config import ConfigError
+
+if TYPE_CHECKING:
+    from jarvis.config import Settings
 
 
 class MemoryStoreError(RuntimeError):
@@ -20,6 +26,46 @@ class Note:
     id: str
     text: str
     created_at: str
+
+
+def new_note(text: str) -> Note:
+    """Validate note text and give it an id and a creation time."""
+    text = text.strip()
+    if not text:
+        raise ValueError("note text must not be empty")
+    return Note(
+        id=uuid.uuid4().hex[:8],
+        text=text,
+        created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+    )
+
+
+class NoteStore(Protocol):
+    """Where notes live. Every implementation must behave the same way."""
+
+    def all(self) -> list[Note]: ...
+
+    def add(self, text: str) -> Note: ...
+
+    def search(self, query: str = "", limit: int = 20) -> list[Note]:
+        """Notes containing every word of `query` (case-insensitive), newest first."""
+        ...
+
+    def delete(self, note_id: str) -> bool: ...
+
+
+def open_store(settings: Settings) -> NoteStore:
+    """Postgres when JARVIS_DATABASE_URL is set, otherwise the JSON file in JARVIS_HOME."""
+    if settings.database_url is None:
+        return MemoryStore(settings.memory_path)
+    try:
+        from jarvis.postgres_store import PostgresStore
+    except ImportError:
+        raise ConfigError(
+            "JARVIS_DATABASE_URL is set but the Postgres driver is not installed; "
+            "run `uv sync --extra postgres`"
+        ) from None
+    return PostgresStore(settings.database_url)
 
 
 class MemoryStore:
@@ -38,14 +84,7 @@ class MemoryStore:
             raise MemoryStoreError(f"could not read memory file {self.path}: {exc}") from exc
 
     def add(self, text: str) -> Note:
-        text = text.strip()
-        if not text:
-            raise ValueError("note text must not be empty")
-        note = Note(
-            id=uuid.uuid4().hex[:8],
-            text=text,
-            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        )
+        note = new_note(text)
         self._write([*self.all(), note])
         return note
 

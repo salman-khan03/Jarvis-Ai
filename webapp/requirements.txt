@@ -1,0 +1,7 @@
+# Dependencies for the Streamlit web app on Community Cloud.
+# Keep in step with pyproject.toml: [project.dependencies] plus the `web` extra.
+# tests/test_web.py fails if a package is missing here.
+anthropic>=2.19,<3
+tzdata>=2024.1
+streamlit>=1.68.0
+psycopg[binary]>=3.3.10
