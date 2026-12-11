@@ -12,7 +12,7 @@ from anthropic.types.beta import BetaToolParam
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis.calculator import CalculationError, evaluate
-from jarvis.memory_store import MemoryStore
+from jarvis.memory_store import NoteStore
 
 
 class ToolError(Exception):
@@ -128,7 +128,7 @@ class ForgetInput(_Input):
 
 
 def default_tools(
-    store: MemoryStore,
+    store: NoteStore,
     now: Callable[[ZoneInfo | None], datetime] | None = None,
 ) -> list[Tool]:
     """The built-in tool set. `now` is injectable so tests can freeze time."""
