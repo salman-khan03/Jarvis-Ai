@@ -1,4 +1,4 @@
-"""Long-term notes: the store interface, the JSON-file store, and choosing a store."""
+"""Long-term notes: the store interface, the JSON-file and in-memory stores, and choosing one."""
 
 from __future__ import annotations
 
@@ -38,6 +38,13 @@ def new_note(text: str) -> Note:
         text=text,
         created_at=datetime.now(UTC).isoformat(timespec="seconds"),
     )
+
+
+def matching(notes: list[Note], query: str, limit: int) -> list[Note]:
+    """The notes containing every word of `query` (case-insensitive), newest first."""
+    words = query.lower().split()
+    matches = [n for n in notes if all(w in n.text.lower() for w in words)]
+    return list(reversed(matches))[: max(limit, 0)]
 
 
 class NoteStore(Protocol):
@@ -90,9 +97,7 @@ class MemoryStore:
 
     def search(self, query: str = "", limit: int = 20) -> list[Note]:
         """Notes containing every word of `query` (case-insensitive), newest first."""
-        words = query.lower().split()
-        matches = [n for n in self.all() if all(w in n.text.lower() for w in words)]
-        return list(reversed(matches))[:limit]
+        return matching(self.all(), query, limit)
 
     def delete(self, note_id: str) -> bool:
         notes = self.all()
@@ -113,3 +118,28 @@ class MemoryStore:
             os.replace(tmp, self.path)
         except OSError as exc:
             raise MemoryStoreError(f"could not write memory file {self.path}: {exc}") from exc
+
+
+class InMemoryStore:
+    """Notes that live only as long as this object: one per visitor in the public demo."""
+
+    def __init__(self) -> None:
+        self._notes: list[Note] = []
+
+    def all(self) -> list[Note]:
+        return list(self._notes)
+
+    def add(self, text: str) -> Note:
+        note = new_note(text)
+        self._notes.append(note)
+        return note
+
+    def search(self, query: str = "", limit: int = 20) -> list[Note]:
+        """Notes containing every word of `query` (case-insensitive), newest first."""
+        return matching(self._notes, query, limit)
+
+    def delete(self, note_id: str) -> bool:
+        kept = [n for n in self._notes if n.id != note_id]
+        deleted = len(kept) < len(self._notes)
+        self._notes = kept
+        return deleted

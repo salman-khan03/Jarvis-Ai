@@ -155,6 +155,29 @@ is public. That is why the app refuses to start without `JARVIS_APP_PASSWORD`. Y
 make the app private in its sharing settings. To spend less, add
 `JARVIS_MODEL = "claude-haiku-5-5"` to the secrets.
 
+### Public demo mode
+
+To let anyone try the app without a password, for example a portfolio link for recruiters,
+add `JARVIS_PUBLIC_DEMO = "true"` to the secrets. The demo has limits that keep the cost
+small and predictable:
+
+| Limit | Default | Setting |
+|---|---|---|
+| Messages per visitor (browser tab) | 20 | `JARVIS_DEMO_MESSAGES_PER_VISITOR` |
+| Messages per day, all visitors together (resets at midnight UTC) | 300 | `JARVIS_DEMO_MESSAGES_PER_DAY` |
+| Model | `claude-haiku-5-5` | `JARVIS_MODEL` |
+| Output per answer | 4,096 tokens | `JARVIS_MAX_TOKENS` |
+| Message length | 2,000 characters | — |
+
+Each visitor gets their own notes, which last as long as their browser tab. Visitors never
+see each other's notes, and the demo never reads or writes your Neon database, so you can
+leave `JARVIS_DATABASE_URL` out of a demo deployment. The page opens with a short
+description, example prompts and a link to this repository.
+
+The daily count is kept in the app's memory, so it starts over if the app restarts. As a hard
+limit that holds whatever happens, also set a monthly spend limit for your API key in the
+Claude Console.
+
 ## Configuration
 
 All settings come from environment variables and are validated at startup; an invalid
@@ -167,7 +190,8 @@ value exits with code `2` and a message naming the variable.
 | `JARVIS_MAX_TOKENS` | `64000`           | output cap per response; must be a positive integer      |
 | `JARVIS_HOME`       | `~/.jarvis`       | data directory; notes live in `memory.json`              |
 | `JARVIS_DATABASE_URL` | unset           | a `postgresql://` URL; when set, notes are stored in Postgres instead of `memory.json` (needs the `postgres` or `web` extra) |
-| `JARVIS_APP_PASSWORD` | unset           | web app only: the sign-in password. The app will not start without it |
+| `JARVIS_APP_PASSWORD` | unset           | web app only: the sign-in password. The app will not start without it, unless the public demo is on |
+| `JARVIS_PUBLIC_DEMO`  | `false`         | web app only: `true` opens the app to everyone, with the limits in [Public demo mode](#public-demo-mode) |
 
 Credentials are read by the Anthropic SDK itself (`ant auth login` profile or
 `ANTHROPIC_API_KEY`); Jarvis never stores them.
@@ -308,8 +332,13 @@ the build instead of silently changing what ships.
   image contains none; pass them at run time.
 - **Notes are stored in plain text,** in `~/.jarvis/memory.json` or in your Postgres
   database. Don't ask Jarvis to remember secrets.
-- **The web app fails closed.** It won't start without `JARVIS_APP_PASSWORD`. The password is
-  compared in constant time, and each wrong attempt waits one second. Secrets live in
+- **The web app fails closed.** It won't start without `JARVIS_APP_PASSWORD` unless the public
+  demo is explicitly on. The password is compared in constant time, and each wrong attempt
+  waits one second.
+- **The public demo bounds cost and keeps visitors apart.** Messages are capped per visitor
+  and per day, and a visitor over the limit can't use up the shared daily allowance. The
+  check runs on the server, so it holds even for messages that bypass the disabled chat box.
+  Demo notes live in memory, one store per browser tab, and never reach your database. Secrets live in
   Streamlit's secret store and a gitignored local file, never in the repository.
 - **The database URL is never shown.** It is left out of the settings `repr`, error messages
   never include it, and SQL uses bound parameters and quoted identifiers. Model text is
@@ -326,10 +355,10 @@ the build instead of silently changing what ships.
 uv run pytest --cov
 ```
 
-115 tests, 97% branch coverage, with an 85% floor enforced in CI. The suite never calls the
+134 tests, 95% branch coverage, with an 85% floor enforced in CI. The suite never calls the
 real API, so it is fast (about 5 seconds), free, deterministic and needs no secrets in CI.
 
-The note-store tests run the same contract against the JSON file and against Postgres. The
+The note-store tests run the same contract against the JSON file, the in-memory store and Postgres. The
 Postgres half runs when `JARVIS_TEST_DATABASE_URL` points at a database it may create tables
 in; CI provides one as a service container. Locally, without it, those tests are skipped.
 
@@ -339,7 +368,7 @@ in; CI provides one as a service container. Locally, without it, those tests are
 | Agent loop      | `tests/fakes.py` scripts Claude's responses: tool round trips, refusals, `pause_turn`, truncated tool calls, JSON retries, the round limit, API errors, and that each failure rolls history back |
 | CLI             | every command, exit code and error message, with injected input and output streams |
 | Note stores     | one contract for both stores: persistence, search (all words, case-insensitive, newest first, literal `%` and `_`), delete, and errors that don't leak the password |
-| Web app         | Streamlit's `AppTest` drives the real script with the fake client: password gate, streaming replies, tool captions, notes, API errors, refusals, `$` escaping, and that `webapp/requirements.txt` lists every runtime dependency |
+| Web app         | Streamlit's `AppTest` drives the real script with the fake client: password gate, streaming replies, tool captions, notes, API errors, refusals, `$` escaping, and that `webapp/requirements.txt` lists every runtime dependency. Public demo: no password, the low-cost model, per-visitor notes that never reach the real store, and the per-visitor and daily limits |
 | SDK integration | the real `anthropic` client over an `httpx` mock transport serving canned event streams; asserts the request on the wire (beta header, fallback, caching, effort, eager input streaming) and that thinking and tool blocks are sent back unchanged |
 
 ## Development
@@ -444,8 +473,11 @@ docker run --rm -it -e ANTHROPIC_API_KEY -v jarvis-home:/home/jarvis/.jarvis ghc
 
 - **Conversations are not persisted.** Notes survive restarts; the chat history does not.
   In the web app, each browser tab has its own conversation.
-- **The web app is single-user.** There is one password and one set of notes, shared by
-  everyone who signs in.
+- **The private web app is single-user.** There is one password and one set of notes,
+  shared by everyone who signs in. The public demo instead gives each visitor their own
+  notes, and those don't survive a closed tab.
+- **The demo's daily count is per process.** It resets when the app restarts. That is fine
+  on Community Cloud, which runs one process, but use the Console spend limit as the hard cap.
 - **A sleeping Neon database adds a delay.** On the free plan the database suspends when
   idle, so the first note operation after a pause can take a second or two.
 - **No context management for very long sessions.** History grows until `/reset`, so an

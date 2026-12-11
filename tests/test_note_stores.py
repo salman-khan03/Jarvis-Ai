@@ -1,4 +1,4 @@
-"""One contract, two stores: the JSON file and Postgres must behave identically.
+"""One contract, three stores: the JSON file, memory and Postgres must behave identically.
 
 The Postgres cases run when JARVIS_TEST_DATABASE_URL points at a database they may create
 tables in (CI starts one); otherwise they are skipped.
@@ -15,7 +15,13 @@ import psycopg
 import pytest
 
 from jarvis.config import ConfigError, Settings
-from jarvis.memory_store import MemoryStore, MemoryStoreError, NoteStore, open_store
+from jarvis.memory_store import (
+    InMemoryStore,
+    MemoryStore,
+    MemoryStoreError,
+    NoteStore,
+    open_store,
+)
 from jarvis.postgres_store import PostgresStore
 
 TEST_DATABASE_URL = os.environ.get("JARVIS_TEST_DATABASE_URL", "")
@@ -37,11 +43,14 @@ def pg_table() -> Iterator[str]:
         )
 
 
-@pytest.fixture(params=["json", pytest.param("postgres", marks=needs_postgres)])
+@pytest.fixture(params=["json", "memory", pytest.param("postgres", marks=needs_postgres)])
 def make_store(request: pytest.FixtureRequest, tmp_path: Path) -> StoreFactory:
     """Returns a factory, so a test can open a second store on the same data."""
     if request.param == "json":
         return lambda: MemoryStore(tmp_path / "memory.json")
+    if request.param == "memory":
+        shared = InMemoryStore()  # "another instance" is the same object: it lives in memory
+        return lambda: shared
     table = request.getfixturevalue("pg_table")
     return lambda: PostgresStore(TEST_DATABASE_URL, table=table)
 
