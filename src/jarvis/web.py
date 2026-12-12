@@ -124,9 +124,12 @@ def daily_budget(limit: int) -> DailyBudget:
 
 
 def demo_settings(settings: Settings, env: Mapping[str, str] | None = None) -> Settings:
-    """Settings for the public demo: the low-cost model and short answers, unless overridden."""
+    """Settings for the public demo: the low-cost model and short answers, unless overridden.
+
+    Visitors never get your MCP servers: their tools run with your tokens.
+    """
     env = os.environ if env is None else env
-    changes: dict[str, Any] = {}
+    changes: dict[str, Any] = {"mcp_servers": ()}
     if not env.get("JARVIS_MODEL", "").strip():
         changes["model"] = DEMO_MODEL
     if not env.get("JARVIS_MAX_TOKENS", "").strip():
@@ -218,6 +221,9 @@ def _sidebar(
     with st.sidebar:
         st.markdown(f"**Jarvis {__version__}**")
         st.caption(f"Model: `{settings.model}` · effort: {settings.effort}")
+        if settings.mcp_servers:
+            names = ", ".join(s.name for s in settings.mcp_servers)
+            st.caption(f"MCP servers: {names}")
         if demo is not None:
             left = max(demo.per_visitor - st.session_state.demo_used, 0)
             st.info(
