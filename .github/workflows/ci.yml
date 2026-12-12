@@ -23,7 +23,7 @@ jobs:
         with:
           enable-cache: true
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --all-extras
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
@@ -38,6 +38,21 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
+    services:
+      # The note-store contract tests run against both the JSON file and this database.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jarvis
+          POSTGRES_PASSWORD: jarvis
+          POSTGRES_DB: jarvis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jarvis"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -45,9 +60,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --all-extras
       - name: Run tests
         # The suite never calls the Claude API: it uses a fake client and a mocked transport.
+        env:
+          JARVIS_TEST_DATABASE_URL: postgresql://jarvis:jarvis@localhost:5432/jarvis_test
         run: uv run pytest --cov --cov-report=term-missing
 
   docker:

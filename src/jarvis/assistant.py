@@ -25,12 +25,17 @@ heavy Markdown.
 You have tools for the current date and time, exact arithmetic, and a long-term memory of \
 notes about the user that persists between conversations. Check memory with `recall` when \
 earlier facts or preferences could matter, and save lasting facts with `remember` when the \
-user shares them or asks you to. Only say you did something when a tool result confirms it."""
+user shares them or asks you to. When a `search_documents` tool is available, use it for \
+questions the user's own documents may answer, base the answer on the passages it returns, \
+and name the source document. Only say you did something when a tool result confirms it."""
 
 # Server-side refusal fallback: if the model declines for policy reasons, the API re-runs the
 # request on the model's default fallback inside the same call. On a model without fallbacks,
 # "default" runs the request on the requested model alone.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# The MCP connector: Anthropic's servers connect to the user's remote MCP servers and run
+# their tools inside the same request; the results come back as mcp_tool_result blocks.
+MCP_BETA = "mcp-client-2025-11-20"
 
 MAX_JSON_RETRIES = 2
 
@@ -96,6 +101,7 @@ class Jarvis:
             try:
                 message = self._stream_turn(needs_separator=bool(texts))
                 json_retries = 0
+                self._report_mcp_calls(message)
             except ValueError:
                 # Tool input JSON the SDK could not parse at all (raised from the stream
                 # iterator). There is no tool_use id to answer, so re-issue the turn.
@@ -148,18 +154,38 @@ class Jarvis:
             self.history.append({"role": "assistant", "content": content})
             self.history.append({"role": "user", "content": results})
 
+    def _report_mcp_calls(self, message: BetaMessage) -> None:
+        """Tell on_tool about the MCP tools Anthropic ran for this message."""
+        results = {b.tool_use_id: b for b in message.content if b.type == "mcp_tool_result"}
+        for block in message.content:
+            if block.type != "mcp_tool_use":
+                continue
+            result = results.get(block.id)
+            if result is None:
+                outcome = ToolOutcome("no result", is_error=True)
+            else:
+                content = result.content
+                text = content if isinstance(content, str) else "".join(c.text for c in content)
+                outcome = ToolOutcome(text, is_error=bool(result.is_error))
+            self.on_tool(f"{block.server_name}/{block.name}", block.input, outcome)
+
     def _stream_turn(self, *, needs_separator: bool) -> BetaMessage:
         started = False
+        servers = self.settings.mcp_servers
+        tools: list[Any] = [*self.tools.params()]
+        tools += [{"type": "mcp_toolset", "mcp_server_name": s.name} for s in servers]
+        mcp: dict[str, Any] = {"mcp_servers": [s.to_param() for s in servers]} if servers else {}
         with self.client.beta.messages.stream(
             model=self.settings.model,
             max_tokens=self.settings.max_tokens,
             system=SYSTEM_PROMPT,
             messages=self.history,
-            tools=self.tools.params(),
+            tools=tools,
             output_config={"effort": self.settings.effort},
             cache_control={"type": "ephemeral"},
-            betas=[FALLBACK_BETA],
+            betas=[FALLBACK_BETA, MCP_BETA] if servers else [FALLBACK_BETA],
             fallbacks="default",
+            **mcp,
         ) as stream:
             for event in stream:
                 if event.type == "text":
