@@ -10,7 +10,10 @@ A personal AI assistant for the terminal, built on the Claude API. Jarvis stream
 answers, calls local tools when a question needs them (clock, exact arithmetic, long-term
 notes), remembers what you tell it between sessions, and answers questions from your own
 documents with retrieval-augmented generation over a vector database
-([Pinecone](https://www.pinecone.io), or a local store with no setup).
+([Pinecone](https://www.pinecone.io), or a local store with no setup). It speaks the
+[Model Context Protocol](https://modelcontextprotocol.io) both ways: it can use tools from
+remote MCP servers, and it serves its own tools to MCP clients such as Claude Desktop and
+Claude Code.
 
 ```text
 you > remember that my passport expires in March 2029
@@ -26,8 +29,8 @@ jarvis >
 17.5% of 2,340 is 409.5.
 ```
 
-The codebase is small (about 1,100 statements) and is built to the standard of a production
-service: strict typing, 96% branch coverage, explicit handling for every way a turn can fail,
+The codebase is small (about 1,200 statements) and is built to the standard of a production
+service: strict typing, 97% branch coverage, explicit handling for every way a turn can fail,
 reproducible builds and a tag-driven release pipeline.
 
 ## Contents
@@ -35,6 +38,7 @@ reproducible builds and a tag-driven release pipeline.
 - [Quick start](#quick-start)
 - [Usage](#usage)
 - [Document search (RAG)](#document-search-rag)
+- [MCP](#mcp)
 - [Web app](#web-app)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
@@ -88,6 +92,7 @@ uv run jarvis
 | `jarvis docs add FILE...`   | add text or Markdown files Jarvis can search          |
 | `jarvis docs search QUERY`  | show the passages a search finds (no Claude call)     |
 | `jarvis docs remove NAME`   | remove a document by its file name                    |
+| `jarvis mcp`                | serve Jarvis's tools to an MCP client over stdio      |
 | `jarvis --version`          | print the version                                     |
 
 In a chat, `/help` lists commands, `/notes` shows saved notes, `/reset` starts a new
@@ -149,6 +154,63 @@ There are two stores behind one `DocumentStore` interface:
 Chunks are grouped into Pinecone namespaces (`JARVIS_PINECONE_NAMESPACE`, default
 `default`), so one index can hold several people's documents apart. Pinecone applies writes
 asynchronously: a document can take a few seconds to become searchable after you add it.
+
+## MCP
+
+### Use tools from MCP servers
+
+Jarvis can call the tools of remote MCP servers through the Claude API's
+[MCP connector](https://docs.claude.com/en/docs/agents-and-tools/mcp-connector). Claude
+calls the server directly, so Jarvis needs no MCP client code and no extra dependency. List
+the servers in `JARVIS_MCP_SERVERS` as JSON:
+
+```bash
+export JARVIS_MCP_SERVERS='[
+  {"name": "github", "url": "https://mcp.example.com/mcp",
+   "authorization_token": "...", "allowed_tools": ["search_issues", "get_issue"]}
+]'
+```
+
+| Key                   | Required | Meaning                                                          |
+|-----------------------|----------|------------------------------------------------------------------|
+| `name`                | yes      | 1-64 letters, digits, `_` or `-`; unique; shown in tool lines as `name/tool` |
+| `url`                 | yes      | the server's `https://` endpoint; it must be reachable from the internet, because Anthropic's servers connect to it |
+| `authorization_token` | no       | an OAuth bearer token for the server                              |
+| `allowed_tools`       | no       | only these tools are offered to Claude; omit it to offer them all |
+
+Remote tool calls appear in the transcript like local ones (`[tool: github/search_issues - ok]`).
+In the web app, put the same JSON in the secrets (`JARVIS_MCP_SERVERS = '''[...]'''`); the
+sidebar lists the configured servers. The public demo never uses them, because their tools
+would run with your tokens on behalf of strangers.
+
+### Serve Jarvis's tools to an MCP client
+
+`jarvis mcp` runs an MCP server over stdio that offers the same tools Jarvis uses itself:
+the clock, the calculator, your notes and document search. It reads the same settings, so
+a note saved from Claude Desktop shows up in `jarvis notes`, and vice versa. It needs the
+MCP SDK (`uv sync --extra mcp`) but no Claude credentials, because no model runs on this side.
+
+Add it to Claude Code:
+
+```bash
+claude mcp add jarvis -- uv run --directory /path/to/Jarvis-Ai --extra mcp jarvis mcp
+```
+
+Or to Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "jarvis": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Jarvis-Ai", "--extra", "mcp", "jarvis", "mcp"]
+    }
+  }
+}
+```
+
+Every call is validated with the tool's pydantic model, exactly as in the agent loop; an
+invalid call comes back as an MCP error result rather than crashing the server.
 
 ## Web app
 
@@ -239,6 +301,7 @@ value exits with code `2` and a message naming the variable.
 | `PINECONE_API_KEY`  | unset             | when set, documents are stored in Pinecone instead of `documents.json` (needs the `pinecone` or `web` extra) |
 | `JARVIS_PINECONE_INDEX` | `jarvis-docs` | Pinecone index name, created on first use: 1-45 lowercase letters, digits or hyphens |
 | `JARVIS_PINECONE_NAMESPACE` | `default` | Pinecone namespace for this user's documents |
+| `JARVIS_MCP_SERVERS` | unset            | a JSON list of remote MCP servers whose tools Claude may call; see [MCP](#mcp) |
 | `JARVIS_APP_PASSWORD` | unset           | web app only: the sign-in password. The app will not start without it, unless the public demo is on |
 | `JARVIS_PUBLIC_DEMO`  | `false`         | web app only: `true` opens the app to everyone, with the limits in [Public demo mode](#public-demo-mode) |
 
@@ -249,13 +312,17 @@ Credentials are read by the Anthropic SDK itself (`ant auth login` profile or
 
 ```mermaid
 flowchart LR
-    U(["User"]) -->|"stdin / argv"| CLI["cli.py<br/>chat · ask · notes · docs"]
+    U(["User"]) -->|"stdin / argv"| CLI["cli.py<br/>chat · ask · notes · docs · mcp"]
     B(["Browser"]) --> WEB["web.py<br/>Streamlit app"]
     CFG["config.py<br/>JARVIS_* env vars"] --> CLI
     CFG --> WEB
     CLI --> J["assistant.py<br/>Jarvis agent loop"]
     WEB --> J
     J <-->|"streaming Messages API"| API[("Claude API")]
+    API <-->|"MCP connector<br/>JARVIS_MCP_SERVERS"| RMCP[("remote MCP servers")]
+    MC(["MCP client<br/>Claude Desktop · Claude Code"]) <-->|"stdio"| MS["mcp_server.py"]
+    CLI --> MS
+    MS --> R
     J --> R["tools.py<br/>ToolRegistry<br/>(pydantic validation)"]
     R --> T1["get_current_time"]
     R --> T2["calculate<br/>calculator.py"]
@@ -279,7 +346,8 @@ flowchart LR
 | `memory_store.py`  | the `NoteStore` interface, `open_store()`, and the JSON store with atomic writes |
 | `postgres_store.py` | the Postgres note store, one short-lived connection per operation          |
 | `documents.py`     | chunking, the `DocumentStore` interface, `open_documents()`, the local vector store and the Pinecone store |
-| `config.py`        | typed, validated settings from the environment                              |
+| `mcp_server.py`    | `jarvis mcp`: the tool registry served over MCP (stdio)                     |
+| `config.py`        | typed, validated settings from the environment, including the MCP server list |
 
 ### One turn of the agent loop
 
@@ -400,8 +468,12 @@ the build instead of silently changing what ships.
   Demo notes and documents live in memory, one store per browser tab, and never reach your
   database or your Pinecone index. Secrets live in
   Streamlit's secret store and a gitignored local file, never in the repository.
+- **MCP tool results are untrusted too.** A remote server's output reaches Claude the same
+  way a document does, so connect only servers you trust and narrow them with
+  `allowed_tools`. Their tokens are left out of the settings `repr` and out of every
+  configuration error, and the public demo strips the server list entirely.
 - **The database URL and the Pinecone key are never shown.** Both are left out of the settings `repr`, error messages
-  never include it, and SQL uses bound parameters and quoted identifiers. Model text is
+  never include them, and SQL uses bound parameters and quoted identifiers. Model text is
   rendered as Markdown without raw HTML.
 - **Least-privilege container.** The runtime image is `python:3.13-slim` with only the
   virtualenv copied in, running as an unprivileged user (uid 10001).
@@ -415,7 +487,7 @@ the build instead of silently changing what ships.
 uv run pytest --cov
 ```
 
-188 tests, 96% branch coverage, with an 85% floor enforced in CI. The suite never calls the
+201 tests, 97% branch coverage, with an 85% floor enforced in CI. The suite never calls the
 real API, so it is fast (about 5 seconds), free, deterministic and needs no secrets in CI.
 
 The note-store tests run the same contract against the JSON file, the in-memory store and Postgres. The
@@ -547,6 +619,9 @@ docker run --rm -it -e ANTHROPIC_API_KEY -v jarvis-home:/home/jarvis/.jarvis ghc
   with Pinecone; the local document store matches words.
 - **Documents are text and Markdown only.** PDFs and Word files aren't parsed yet. Two files
   with the same name replace each other, because the file name is the document's id.
+- **Remote MCP servers must be public HTTPS endpoints.** The MCP connector is called from
+  Anthropic's servers, so a server on `localhost` or a private network can't be used this
+  way. Only MCP tools are used, not prompts or resources.
 - **Pinecone is not exercised in CI.** The store is tested against a fake bound to the SDK's
   signatures, not the live service.
 - **The JSON note store is single-process.** Every operation reads and rewrites the whole

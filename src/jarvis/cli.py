@@ -49,6 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
     remove.add_argument("name", help="the document's name (its file name when added)")
     search = docs_sub.add_parser("search", help="show the passages a search finds")
     search.add_argument("query", nargs="+", help="what to look for")
+    sub.add_parser(
+        "mcp", help="serve Jarvis's tools to an MCP client (Claude Desktop, Claude Code) over stdio"
+    )
     return parser
 
 
@@ -119,6 +122,16 @@ def run_docs(args: argparse.Namespace, documents: DocumentStore, out: TextIO, er
         out.write("No matching passages.\n")
     for i, hit in enumerate(hits, 1):
         out.write(f"\n[{i}] {hit.source} (score {hit.score:.2f})\n{hit.text}\n")
+    return 0
+
+
+def run_mcp_server(store: NoteStore, documents: DocumentStore) -> int:
+    """`jarvis mcp`: stdout carries the MCP protocol, so nothing else may print to it."""
+    try:
+        from jarvis import mcp_server
+    except ImportError:
+        raise ConfigError("the MCP server needs the MCP SDK; run `uv sync --extra mcp`") from None
+    mcp_server.serve(ToolRegistry(default_tools(store, documents=documents)))
     return 0
 
 
@@ -228,6 +241,8 @@ def main(
         documents = open_documents(settings)
         if args.command == "docs":
             return run_docs(args, documents, out, err)
+        if args.command == "mcp":
+            return run_mcp_server(store, documents)
     except ConfigError as exc:
         err.write(f"Configuration error: {exc}\n")
         return 2

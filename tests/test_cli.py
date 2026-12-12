@@ -1,4 +1,5 @@
 import io
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,7 +15,13 @@ from tests.fakes import FakeClient, Turn, make_message, text_turn, tool_turn
 
 @pytest.fixture(autouse=True)
 def jarvis_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name in ("JARVIS_MODEL", "JARVIS_EFFORT", "JARVIS_MAX_TOKENS", "PINECONE_API_KEY"):
+    for name in (
+        "JARVIS_MODEL",
+        "JARVIS_EFFORT",
+        "JARVIS_MAX_TOKENS",
+        "PINECONE_API_KEY",
+        "JARVIS_MCP_SERVERS",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
     return tmp_path
@@ -247,3 +254,64 @@ def test_chat_can_search_documents(jarvis_home: Path, tmp_path: Path) -> None:
     assert "[tool: search_documents - ok]" in err
     result = client.calls[1]["messages"][-1]["content"][0]
     assert "gate B12" in result["content"]
+
+
+def test_mcp_command_serves_the_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    import jarvis.mcp_server
+
+    served: list[list[str]] = []
+    monkeypatch.setattr(jarvis.mcp_server, "serve", lambda registry: served.append(registry.names))
+    code, out, _ = run(["mcp"])
+    assert code == 0
+    assert out == ""  # stdout belongs to the MCP protocol
+    assert served and "search_documents" in served[0] and "remember" in served[0]
+
+
+def test_mcp_command_without_the_sdk_says_how_to_install_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import jarvis
+
+    monkeypatch.setitem(sys.modules, "jarvis.mcp_server", None)
+    monkeypatch.delattr(jarvis, "mcp_server", raising=False)
+    code, _, err = run(["mcp"])
+    assert code == 2
+    assert "--extra mcp" in err
+
+
+def test_chat_reports_remote_mcp_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "JARVIS_MCP_SERVERS", '[{"name": "github", "url": "https://mcp.example.com/mcp"}]'
+    )
+    message = make_message(
+        [
+            {
+                "type": "mcp_tool_use",
+                "id": "m1",
+                "name": "search",
+                "server_name": "github",
+                "input": {"q": "bug"},
+            },
+            {
+                "type": "mcp_tool_result",
+                "tool_use_id": "m1",
+                "is_error": True,
+                "content": "rate limited",
+            },
+            {
+                "type": "mcp_tool_use",
+                "id": "m2",
+                "name": "list",
+                "server_name": "github",
+                "input": {},
+            },
+            {"type": "text", "text": "GitHub is not answering."},
+        ],
+        "end_turn",
+    )
+    client = FakeClient([Turn(message, ["GitHub is not answering."])])
+    code, _, err = run(["ask", "bugs?"], client)
+    assert code == 0
+    assert "[tool: github/search - failed]" in err
+    assert "[tool: github/list - failed]" in err  # no result block came back
+    assert client.calls[0]["mcp_servers"][0]["name"] == "github"

@@ -40,6 +40,7 @@ def clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
         "JARVIS_DATABASE_URL",
         "PINECONE_API_KEY",
         "JARVIS_PINECONE_INDEX",
+        "JARVIS_MCP_SERVERS",
         jarvis.web.DEMO_VAR,
         jarvis.web.PER_VISITOR_VAR,
         jarvis.web.PER_DAY_VAR,
@@ -421,3 +422,26 @@ def test_documents_panel_caps_demo_uploads(monkeypatch: pytest.MonkeyPatch) -> N
     # Outside the demo there is no cap.
     shown = _panel(monkeypatch, docs, _upload("new", "a.md", b"text"), uploaded)
     assert shown[-1][0] == "success"
+
+
+# --- MCP --------------------------------------------------------------------------------------
+
+SERVERS = '[{"name": "github", "url": "https://mcp.example.com/mcp", "authorization_token": "t"}]'
+
+
+def test_signed_in_app_lists_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_MCP_SERVERS", SERVERS)
+    app, client = start(monkeypatch, text_turn("Hi."))
+    sign_in(app)
+    assert "MCP servers: github" in [c.value for c in app.sidebar.caption]
+    chat(app, "hi")
+    assert client.calls[0]["mcp_servers"][0]["name"] == "github"
+
+
+@pytest.mark.usefixtures("demo")
+def test_demo_never_uses_the_owners_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_MCP_SERVERS", SERVERS)
+    app, client = start(monkeypatch, text_turn("Hi."))
+    chat(app, "hi")
+    assert "mcp_servers" not in client.calls[0]
+    assert not any("MCP servers" in c.value for c in app.sidebar.caption)
