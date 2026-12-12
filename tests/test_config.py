@@ -53,3 +53,67 @@ def test_database_url_must_be_postgres() -> None:
     with pytest.raises(ConfigError, match="JARVIS_DATABASE_URL") as caught:
         Settings.from_env({"JARVIS_DATABASE_URL": "mysql://u:s3cret@host/db"})
     assert "s3cret" not in str(caught.value)
+
+
+def test_pinecone_settings() -> None:
+    settings = Settings.from_env(
+        {
+            "PINECONE_API_KEY": " pk-secret ",
+            "JARVIS_PINECONE_INDEX": "my-docs-2",
+            "JARVIS_PINECONE_NAMESPACE": "salman",
+        }
+    )
+    assert settings.pinecone_api_key == "pk-secret"
+    assert settings.pinecone_index == "my-docs-2"
+    assert settings.pinecone_namespace == "salman"
+    assert "pk-secret" not in repr(settings)
+    defaults = Settings.from_env({})
+    assert defaults.pinecone_api_key is None
+    assert (defaults.pinecone_index, defaults.pinecone_namespace) == ("jarvis-docs", "default")
+
+
+@pytest.mark.parametrize("name", ["My_Docs", "-docs", "docs-", "a" * 46])
+def test_pinecone_index_name_is_validated(name: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_PINECONE_INDEX"):
+        Settings.from_env({"JARVIS_PINECONE_INDEX": name})
+
+
+def test_mcp_servers_are_parsed() -> None:
+    raw = (
+        '[{"name": "github", "url": "https://mcp.example.com/mcp",'
+        ' "authorization_token": "gh-secret", "allowed_tools": ["search_issues"]},'
+        ' {"name": "docs", "url": "https://docs.example.com/mcp"}]'
+    )
+    settings = Settings.from_env({"JARVIS_MCP_SERVERS": raw})
+    github, docs = settings.mcp_servers
+    assert github.to_param() == {
+        "type": "url",
+        "name": "github",
+        "url": "https://mcp.example.com/mcp",
+        "authorization_token": "gh-secret",
+        "tool_configuration": {"allowed_tools": ["search_issues"]},
+    }
+    assert docs.to_param() == {"type": "url", "name": "docs", "url": "https://docs.example.com/mcp"}
+    assert "gh-secret" not in repr(settings) and "gh-secret" not in repr(github)
+    assert Settings.from_env({}).mcp_servers == ()
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("not json", "JSON list"),
+        ('{"name": "x"}', "JSON list"),
+        ('["x"]', "must be an object"),
+        ('[{"name": "a", "url": "https://a", "token": "s3cret"}]', "unknown keys: token"),
+        ('[{"name": "bad name", "url": "https://a"}]', "needs a name"),
+        ('[{"url": "https://a"}]', "needs a name"),
+        ('[{"name": "a", "url": "https://a"}, {"name": "a", "url": "https://b"}]', "used twice"),
+        ('[{"name": "a", "url": "http://localhost:3000"}]', "https:// url"),
+        ('[{"name": "a", "url": "https://a", "authorization_token": 5}]', "must be a string"),
+        ('[{"name": "a", "url": "https://a", "allowed_tools": "search"}]', "list of tool names"),
+    ],
+)
+def test_mcp_servers_are_validated(raw: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=message) as exc:
+        Settings.from_env({"JARVIS_MCP_SERVERS": raw})
+    assert "s3cret" not in str(exc.value)

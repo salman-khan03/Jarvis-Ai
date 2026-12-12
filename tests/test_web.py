@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from streamlit.testing.v1 import AppTest
 import jarvis.web
 from jarvis.cli import REFUSAL_NOTICE
 from jarvis.config import ConfigError, Settings
+from jarvis.documents import DocumentStoreError, LocalDocumentStore, PineconeDocumentStore
 from jarvis.memory_store import MemoryStore
 from tests.fakes import FakeClient, Turn, make_message, text_turn, tool_turn
 
@@ -36,6 +38,9 @@ def clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
         "JARVIS_EFFORT",
         "JARVIS_MAX_TOKENS",
         "JARVIS_DATABASE_URL",
+        "PINECONE_API_KEY",
+        "JARVIS_PINECONE_INDEX",
+        "JARVIS_MCP_SERVERS",
         jarvis.web.DEMO_VAR,
         jarvis.web.PER_VISITOR_VAR,
         jarvis.web.PER_DAY_VAR,
@@ -303,3 +308,140 @@ def test_demo_settings_keep_explicit_values() -> None:
     assert jarvis.web.demo_settings(base, {}).model == jarvis.web.DEMO_MODEL
     kept = jarvis.web.demo_settings(base, {"JARVIS_MODEL": "x", "JARVIS_MAX_TOKENS": "99"})
     assert (kept.model, kept.max_tokens) == (base.model, base.max_tokens)
+
+
+# --- Documents ------------------------------------------------------------------------------
+
+
+def test_signed_in_app_offers_document_search(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app, client = start(monkeypatch, text_turn("Hi."))
+    sign_in(app)
+    expected = f"Stored in: local file {tmp_path / 'documents.json'}"
+    assert expected in [c.value for c in app.sidebar.caption]
+    chat(app, "hi")
+    assert "search_documents" in [t["name"] for t in client.calls[0]["tools"]]
+
+
+@pytest.mark.usefixtures("demo")
+def test_demo_documents_stay_in_the_tab(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A Pinecone key the demo must ignore: visitors never write to the owner's index.
+    monkeypatch.setenv("PINECONE_API_KEY", "pk-owner")
+    monkeypatch.setattr(
+        PineconeDocumentStore, "connect", lambda *a, **k: pytest.fail("demo opened Pinecone")
+    )
+    app, _ = start(monkeypatch)
+    assert not app.error
+    assert "Stored in: this browser tab only" in [c.value for c in app.sidebar.caption]
+
+
+def test_document_store_failure_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise DocumentStoreError("Pinecone error: [401] Invalid or missing API key")
+
+    monkeypatch.setenv("PINECONE_API_KEY", "pk-wrong")
+    monkeypatch.setattr(PineconeDocumentStore, "connect", broken)
+    app, _ = start(monkeypatch)
+    sign_in(app)
+    assert "Could not open the document store: Pinecone error" in app.error[0].value
+
+
+def test_add_upload_checks_size_and_encoding() -> None:
+    docs = LocalDocumentStore()
+    assert jarvis.web.add_upload(docs, "cv.md", b"Python and SQL") == ("Added cv.md (1 chunk).")
+    assert docs.search("python")[0].source == "cv.md"
+    with pytest.raises(ValueError, match="not UTF-8"):
+        jarvis.web.add_upload(docs, "photo.md", b"\xff\xd8\xff")
+    with pytest.raises(ValueError, match="larger than 1 MB"):
+        jarvis.web.add_upload(docs, "big.md", b"a" * (jarvis.web.MAX_UPLOAD_BYTES + 1))
+
+
+class FakeStreamlit:
+    """Records what the documents panel shows; AppTest cannot drive a file uploader."""
+
+    def __init__(self, upload: object) -> None:
+        self.upload = upload
+        self.shown: list[tuple[str, str]] = []
+
+    def expander(self, _label: str) -> contextlib.nullcontext[None]:
+        return contextlib.nullcontext()
+
+    def file_uploader(self, _label: str, **_kwargs: object) -> object:
+        return self.upload
+
+    def __getattr__(self, kind: str) -> Callable[[str], None]:
+        return lambda text: self.shown.append((kind, text))
+
+
+def _panel(
+    monkeypatch: pytest.MonkeyPatch,
+    docs: LocalDocumentStore,
+    upload: object,
+    uploaded: set[str],
+    demo: jarvis.web.DemoLimits | None = None,
+) -> list[tuple[str, str]]:
+    fake = FakeStreamlit(upload)
+    for name in ("expander", "file_uploader", "caption", "success", "error", "warning"):
+        monkeypatch.setattr(st, name, getattr(fake, name))
+    monkeypatch.setattr(st, "session_state", SimpleNamespace(uploaded=uploaded))
+    jarvis.web._documents_panel(docs, demo)
+    return fake.shown
+
+
+def _upload(file_id: str, name: str, data: bytes) -> SimpleNamespace:
+    return SimpleNamespace(file_id=file_id, name=name, getvalue=lambda: data)
+
+
+def test_documents_panel_adds_each_upload_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    docs, uploaded = LocalDocumentStore(), set[str]()
+    upload = _upload("f1", "trip.md", b"Flight to Lisbon at 07:40")
+    shown = _panel(monkeypatch, docs, upload, uploaded)
+    assert ("success", "Added trip.md (1 chunk). Ask Jarvis about it.") in shown
+    assert uploaded == {"f1"}
+    # Streamlit reruns the script with the same file still in the uploader.
+    assert _panel(monkeypatch, docs, upload, uploaded) == [
+        ("caption", "Stored in: this browser tab only")
+    ]
+
+
+def test_documents_panel_reports_bad_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    uploaded = set[str]()
+    shown = _panel(monkeypatch, LocalDocumentStore(), _upload("f1", "x.md", b"\xff"), uploaded)
+    assert ("error", "x.md is not UTF-8 text.") in shown
+    assert uploaded == set()
+
+
+def test_documents_panel_caps_demo_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
+    docs = LocalDocumentStore()
+    uploaded = {f"f{i}" for i in range(jarvis.web.DEMO_MAX_DOCUMENTS)}
+    limits = jarvis.web.DemoLimits()
+    shown = _panel(monkeypatch, docs, _upload("new", "a.md", b"text"), uploaded, limits)
+    assert shown[-1][0] == "warning"
+    assert docs.search("text") == []
+    # Outside the demo there is no cap.
+    shown = _panel(monkeypatch, docs, _upload("new", "a.md", b"text"), uploaded)
+    assert shown[-1][0] == "success"
+
+
+# --- MCP --------------------------------------------------------------------------------------
+
+SERVERS = '[{"name": "github", "url": "https://mcp.example.com/mcp", "authorization_token": "t"}]'
+
+
+def test_signed_in_app_lists_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_MCP_SERVERS", SERVERS)
+    app, client = start(monkeypatch, text_turn("Hi."))
+    sign_in(app)
+    assert "MCP servers: github" in [c.value for c in app.sidebar.caption]
+    chat(app, "hi")
+    assert client.calls[0]["mcp_servers"][0]["name"] == "github"
+
+
+@pytest.mark.usefixtures("demo")
+def test_demo_never_uses_the_owners_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_MCP_SERVERS", SERVERS)
+    app, client = start(monkeypatch, text_turn("Hi."))
+    chat(app, "hi")
+    assert "mcp_servers" not in client.calls[0]
+    assert not any("MCP servers" in c.value for c in app.sidebar.caption)
