@@ -8,8 +8,8 @@ The app runs in one of two modes:
   `JARVIS_APP_PASSWORD`, because a deployed app has a public URL and every message is billed
   to your Claude account. Notes go to your note store (Postgres or the JSON file).
 - Public demo (`JARVIS_PUBLIC_DEMO=1`): anyone can use it, within limits that bound the cost:
-  a message cap per visitor and per day, a low-cost model, short answers, and notes that
-  stay private to each visitor's browser tab and never touch your note store.
+  a message cap per visitor and per day, a low-cost model, short answers, and notes and
+  documents that stay private to each visitor's browser tab and never touch your stores.
 """
 
 from __future__ import annotations
@@ -32,6 +32,12 @@ from jarvis import __version__
 from jarvis.assistant import Jarvis
 from jarvis.cli import REFUSAL_NOTICE, explain_failure
 from jarvis.config import ConfigError, Settings
+from jarvis.documents import (
+    DocumentStore,
+    DocumentStoreError,
+    LocalDocumentStore,
+    open_documents,
+)
 from jarvis.memory_store import InMemoryStore, MemoryStoreError, NoteStore, open_store
 from jarvis.tools import ToolOutcome, ToolRegistry, default_tools
 
@@ -41,6 +47,9 @@ PER_VISITOR_VAR = "JARVIS_DEMO_MESSAGES_PER_VISITOR"
 PER_DAY_VAR = "JARVIS_DEMO_MESSAGES_PER_DAY"
 NOTES_SHOWN = 50
 MAX_PROMPT_CHARS = 2000
+MAX_UPLOAD_BYTES = 1_000_000
+DEMO_MAX_DOCUMENTS = 5
+UPLOAD_TYPES = ["txt", "md"]
 PROMPT_KEY = "prompt"
 
 # Public demo defaults. JARVIS_MODEL and JARVIS_MAX_TOKENS still win when they are set.
@@ -167,7 +176,45 @@ def _signed_in(password: str) -> bool:
     return False
 
 
-def _sidebar(jarvis: Jarvis, store: NoteStore, settings: Settings, demo: DemoLimits | None) -> None:
+def add_upload(documents: DocumentStore, name: str, data: bytes) -> str:
+    """Add an uploaded file to the document store; raise ValueError to refuse it."""
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError(f"{name} is larger than {MAX_UPLOAD_BYTES // 1_000_000} MB.")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{name} is not UTF-8 text.") from None
+    count = documents.add(name, text)
+    return f"Added {name} ({count} chunk{'s' if count != 1 else ''})."
+
+
+def _documents_panel(documents: DocumentStore, demo: DemoLimits | None) -> None:
+    state = st.session_state
+    with st.expander("Documents Jarvis can search"):
+        st.caption(f"Stored in: {documents.backend}")
+        upload = st.file_uploader("Add a text or Markdown file", type=UPLOAD_TYPES)
+        # Streamlit keeps the file on every rerun, so add each upload once.
+        if upload is None or upload.file_id in state.uploaded:
+            return
+        if demo is not None and len(state.uploaded) >= DEMO_MAX_DOCUMENTS:
+            st.warning(f"The demo allows up to {DEMO_MAX_DOCUMENTS} documents per visitor.")
+            return
+        try:
+            message = add_upload(documents, upload.name, upload.getvalue())
+        except (ValueError, DocumentStoreError) as exc:
+            st.error(str(exc))
+            return
+        state.uploaded.add(upload.file_id)
+        st.success(message + " Ask Jarvis about it.")
+
+
+def _sidebar(
+    jarvis: Jarvis,
+    store: NoteStore,
+    documents: DocumentStore,
+    settings: Settings,
+    demo: DemoLimits | None,
+) -> None:
     with st.sidebar:
         st.markdown(f"**Jarvis {__version__}**")
         st.caption(f"Model: `{settings.model}` · effort: {settings.effort}")
@@ -199,6 +246,7 @@ def _sidebar(jarvis: Jarvis, store: NoteStore, settings: Settings, demo: DemoLim
                 for note in notes:
                     detail = f"`{note.id}` · {note.created_at}"
                     st.markdown(f"- {markdown_safe(note.text)}  \n  {detail}")
+        _documents_panel(documents, demo)
 
 
 def _show(message: dict[str, str]) -> None:
@@ -256,7 +304,8 @@ def _respond(jarvis: Jarvis, prompt: str) -> None:
 def _intro() -> None:
     st.markdown(
         "A personal assistant built on the Claude API, with tools for the date and time, "
-        "exact arithmetic and a memory of notes. Try one of these:\n\n"
+        "exact arithmetic, a memory of notes and search over documents you add in the "
+        "sidebar. Try one of these:\n\n"
         "- *What's 17.5% of 2,340?*\n"
         "- *What time is it in Tokyo right now?*\n"
         "- *Remember that my favourite language is Python*, then *What do you know about me?*"
@@ -316,7 +365,18 @@ def run_app() -> None:
         st.stop()
 
     if "jarvis" not in state:
-        state.jarvis = Jarvis(make_client(), settings, ToolRegistry(default_tools(store)))
+        try:
+            # Opening Pinecone makes network calls, so do it once per session.
+            documents: DocumentStore = (
+                LocalDocumentStore() if demo is not None else open_documents(settings)
+            )
+        except (ConfigError, DocumentStoreError) as exc:
+            st.error(f"Could not open the document store: {exc}")
+            st.stop()
+        tools = ToolRegistry(default_tools(store, documents=documents))
+        state.jarvis = Jarvis(make_client(), settings, tools)
+        state.documents = documents
+        state.uploaded = set()
         state.messages = []
     jarvis: Jarvis = state.jarvis
 
@@ -325,7 +385,7 @@ def run_app() -> None:
     prompt: str | None = state.get(PROMPT_KEY)
     refusal = _demo_refusal(demo) if prompt and demo is not None else None
 
-    _sidebar(jarvis, store, settings, demo)
+    _sidebar(jarvis, store, state.documents, settings, demo)
     st.title("Jarvis")
     if demo is not None and not state.messages and not prompt:
         _intro()

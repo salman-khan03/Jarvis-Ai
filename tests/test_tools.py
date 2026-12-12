@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from jarvis.documents import LocalDocumentStore
 from jarvis.memory_store import MemoryStore
 from jarvis.tools import ToolRegistry, default_tools
 
@@ -108,3 +109,36 @@ def test_unknown_tool(registry: ToolRegistry) -> None:
     outcome = registry.run("launch_rockets", {})
     assert outcome.is_error
     assert outcome.content == "unknown tool: launch_rockets"
+
+
+def test_document_search_is_offered_only_with_a_document_store(store: MemoryStore) -> None:
+    assert "search_documents" not in ToolRegistry(default_tools(store)).names
+    docs = LocalDocumentStore()
+    assert "search_documents" in ToolRegistry(default_tools(store, documents=docs)).names
+
+
+def test_search_documents_returns_passages_with_sources(store: MemoryStore) -> None:
+    docs = LocalDocumentStore()
+    docs.add("cv.md", "Salman led a team that shipped a payments API in Go.")
+    docs.add("recipes.md", "Bake the bread at 220 degrees for 35 minutes.")
+    registry = ToolRegistry(default_tools(store, documents=docs))
+
+    outcome = registry.run("search_documents", {"query": "payments API", "top_k": 1})
+    assert not outcome.is_error
+    assert outcome.content.startswith("[1] source: cv.md (score ")
+    assert "payments API in Go" in outcome.content
+    assert "recipes.md" not in outcome.content
+
+    none = registry.run("search_documents", {"query": "zebra"})
+    assert none.content == "No matching passages in the user's documents."
+    assert registry.run("search_documents", {"query": "x", "top_k": 11}).is_error
+
+
+def test_search_documents_reports_store_errors(store: MemoryStore, tmp_path: Path) -> None:
+    (tmp_path / "docs.json").write_text("garbage")
+    registry = ToolRegistry(
+        default_tools(store, documents=LocalDocumentStore(tmp_path / "docs.json"))
+    )
+    outcome = registry.run("search_documents", {"query": "anything"})
+    assert outcome.is_error
+    assert "could not read documents file" in outcome.content

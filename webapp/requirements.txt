@@ -5,3 +5,4 @@ anthropic>=2.19,<3
 tzdata>=2024.1
 streamlit>=1.68.0
 psycopg[binary]>=3.3.10
+pinecone>=11.0.0

@@ -14,7 +14,7 @@ from tests.fakes import FakeClient, Turn, make_message, text_turn, tool_turn
 
 @pytest.fixture(autouse=True)
 def jarvis_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name in ("JARVIS_MODEL", "JARVIS_EFFORT", "JARVIS_MAX_TOKENS"):
+    for name in ("JARVIS_MODEL", "JARVIS_EFFORT", "JARVIS_MAX_TOKENS", "PINECONE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
     return tmp_path
@@ -185,3 +185,65 @@ def _status_error(cls: type[anthropic.APIStatusError], status: int) -> anthropic
 )
 def test_describe_api_error(error: anthropic.AnthropicError, expected: str) -> None:
     assert expected in describe_api_error(error)
+
+
+def test_docs_add_search_and_remove(jarvis_home: Path, tmp_path: Path) -> None:
+    cv = tmp_path / "cv.md"
+    cv.write_text("Built a Streamlit app backed by Neon Postgres and Pinecone.", encoding="utf-8")
+    code, out, _ = run(["docs", "add", str(cv)])
+    assert code == 0
+    assert f"Documents: local file {jarvis_home / 'documents.json'}" in out
+    assert "Added cv.md (1 chunk)." in out
+
+    code, out, _ = run(["docs", "search", "Pinecone", "app"])
+    assert code == 0
+    assert "[1] cv.md (score" in out
+    assert "Neon Postgres" in out
+
+    assert run(["docs", "remove", "cv.md"])[:2] == (
+        0,
+        f"Documents: local file {jarvis_home / 'documents.json'}\nRemoved cv.md.\n",
+    )
+    code, _, err = run(["docs", "remove", "cv.md"])
+    assert (code, err) == (1, "No document named cv.md.\n")
+    assert run(["docs", "search", "Pinecone"])[1].endswith("No matching passages.\n")
+
+
+def test_docs_add_reports_unreadable_files(tmp_path: Path) -> None:
+    good = tmp_path / "good.txt"
+    good.write_text("fine", encoding="utf-8")
+    binary = tmp_path / "photo.txt"
+    binary.write_bytes(b"\xff\xfe\x00")
+    code, out, err = run(["docs", "add", str(tmp_path / "missing.md"), str(binary), str(good)])
+    assert code == 1
+    assert "Could not add" in err and "missing.md" in err and "photo.txt" in err
+    assert "Added good.txt" in out
+
+
+def test_docs_reports_a_corrupt_store(jarvis_home: Path) -> None:
+    (jarvis_home / "documents.json").write_text("garbage", encoding="utf-8")
+    code, _, err = run(["docs", "search", "x"])
+    assert code == 1
+    assert "could not read documents file" in err
+
+
+def test_docs_bad_pinecone_config_exits_with_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_PINECONE_INDEX", "Bad_Name")
+    assert run(["docs", "search", "x"])[0] == 2
+
+
+def test_chat_can_search_documents(jarvis_home: Path, tmp_path: Path) -> None:
+    notes = tmp_path / "trip.md"
+    notes.write_text("The flight to Lisbon leaves at 07:40 from gate B12.", encoding="utf-8")
+    run(["docs", "add", str(notes)])
+    client = FakeClient(
+        [
+            tool_turn(("t1", "search_documents", {"query": "Lisbon flight gate"})),
+            text_turn("Gate B12, per trip.md."),
+        ]
+    )
+    code, _out, err = run(["ask", "Which gate is my Lisbon flight?"], client)
+    assert code == 0
+    assert "[tool: search_documents - ok]" in err
+    result = client.calls[1]["messages"][-1]["content"][0]
+    assert "gate B12" in result["content"]

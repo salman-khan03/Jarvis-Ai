@@ -8,7 +8,9 @@
 
 A personal AI assistant for the terminal, built on the Claude API. Jarvis streams its
 answers, calls local tools when a question needs them (clock, exact arithmetic, long-term
-notes), and remembers what you tell it between sessions.
+notes), remembers what you tell it between sessions, and answers questions from your own
+documents with retrieval-augmented generation over a vector database
+([Pinecone](https://www.pinecone.io), or a local store with no setup).
 
 ```text
 you > remember that my passport expires in March 2029
@@ -24,14 +26,15 @@ jarvis >
 17.5% of 2,340 is 409.5.
 ```
 
-The codebase is small (about 470 statements) and is built to the standard of a production
-service: strict typing, 98% branch coverage, explicit handling for every way a turn can fail,
+The codebase is small (about 1,100 statements) and is built to the standard of a production
+service: strict typing, 96% branch coverage, explicit handling for every way a turn can fail,
 reproducible builds and a tag-driven release pipeline.
 
 ## Contents
 
 - [Quick start](#quick-start)
 - [Usage](#usage)
+- [Document search (RAG)](#document-search-rag)
 - [Web app](#web-app)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
@@ -82,6 +85,9 @@ uv run jarvis
 | `jarvis` / `jarvis chat`    | interactive conversation                              |
 | `jarvis ask "question"`     | answer one question and exit (scriptable)             |
 | `jarvis notes`              | print saved notes (no API call)                       |
+| `jarvis docs add FILE...`   | add text or Markdown files Jarvis can search          |
+| `jarvis docs search QUERY`  | show the passages a search finds (no Claude call)     |
+| `jarvis docs remove NAME`   | remove a document by its file name                    |
 | `jarvis --version`          | print the version                                     |
 
 In a chat, `/help` lists commands, `/notes` shows saved notes, `/reset` starts a new
@@ -105,14 +111,51 @@ Exit codes make `jarvis ask` safe to use in scripts:
 | `remember`         | save a note to long-term memory                           | writes the notes file   |
 | `recall`           | search notes (every word must match, newest first)        | none                    |
 | `forget`           | delete a note by id                                       | writes the notes file   |
+| `search_documents` | find the passages of your documents that answer a question | none                   |
 
 Tool calls are shown on stderr (`[tool: recall - ok]`), so stdout carries only the answer.
+
+## Document search (RAG)
+
+Add your own files, such as a CV, course notes or a manual, and Jarvis answers questions
+from them and names the document it used:
+
+```bash
+jarvis docs add cv.md notes/*.md
+jarvis ask "Which projects on my CV used Postgres?"
+```
+
+Each file is split into overlapping chunks of about 1,200 characters (cut at paragraph,
+line or word boundaries) and stored in a vector store. When a question needs them, Claude
+calls the `search_documents` tool, which returns the closest chunks with their source, and
+answers from those passages. Adding a file with the same name again replaces it.
+
+There are two stores behind one `DocumentStore` interface:
+
+| Store | When | How it matches |
+|---|---|---|
+| **Pinecone** | `PINECONE_API_KEY` is set | By meaning. The index uses Pinecone's integrated embedding (`llama-text-embed-v2`): Pinecone embeds each chunk on write and each question on search, so Jarvis needs no embedding model of its own. |
+| **Local** | otherwise | By shared words. Chunks become hashed bag-of-words vectors compared by cosine similarity, kept in `~/.jarvis/documents.json`. No service, no download, deterministic. |
+
+### Set up Pinecone
+
+1. Sign up at [pinecone.io](https://www.pinecone.io). The free Starter plan is enough; it
+   runs serverless indexes on AWS in `us-east-1`, which is where Jarvis creates its index.
+2. Create an API key in the Pinecone console.
+3. Set `PINECONE_API_KEY` in your shell, or in the web app's secrets. On first use Jarvis
+   creates a document index named `jarvis-docs` (set `JARVIS_PINECONE_INDEX` to change it).
+4. Install the SDK with `uv sync --extra pinecone` (the `web` extra includes it).
+
+Chunks are grouped into Pinecone namespaces (`JARVIS_PINECONE_NAMESPACE`, default
+`default`), so one index can hold several people's documents apart. Pinecone applies writes
+asynchronously: a document can take a few seconds to become searchable after you add it.
 
 ## Web app
 
 The same assistant also runs in the browser as a [Streamlit](https://streamlit.io) app
 (`webapp/streamlit_app.py`). It has the same tools and model settings as the command line,
-streams answers, shows which tools ran, and lists saved notes in the sidebar.
+streams answers, shows which tools ran, lists saved notes in the sidebar, and takes text
+or Markdown uploads (up to 1 MB each) for document search.
 
 The command line keeps its notes in `~/.jarvis/memory.json`. A hosted app can't, because
 Streamlit Community Cloud's disk is wiped whenever the app restarts. So when
@@ -145,6 +188,7 @@ uv run streamlit run webapp/streamlit_app.py
    ANTHROPIC_API_KEY = "sk-ant-..."
    JARVIS_APP_PASSWORD = "a long password only you know"
    JARVIS_DATABASE_URL = "postgresql://...neon.tech/neondb?sslmode=require"
+   PINECONE_API_KEY = "pcsk_..."   # optional: semantic document search
    ```
 
    You can change these later under the app's **Settings → Secrets**.
@@ -171,7 +215,9 @@ small and predictable:
 
 Each visitor gets their own notes, which last as long as their browser tab. Visitors never
 see each other's notes, and the demo never reads or writes your Neon database, so you can
-leave `JARVIS_DATABASE_URL` out of a demo deployment. The page opens with a short
+leave `JARVIS_DATABASE_URL` out of a demo deployment. Documents work the same way: each
+visitor can upload up to 5 files into a local store that lives in their tab, and the demo
+never writes to your Pinecone index. The page opens with a short
 description, example prompts and a link to this repository.
 
 The daily count is kept in the app's memory, so it starts over if the app restarts. As a hard
@@ -190,6 +236,9 @@ value exits with code `2` and a message naming the variable.
 | `JARVIS_MAX_TOKENS` | `64000`           | output cap per response; must be a positive integer      |
 | `JARVIS_HOME`       | `~/.jarvis`       | data directory; notes live in `memory.json`              |
 | `JARVIS_DATABASE_URL` | unset           | a `postgresql://` URL; when set, notes are stored in Postgres instead of `memory.json` (needs the `postgres` or `web` extra) |
+| `PINECONE_API_KEY`  | unset             | when set, documents are stored in Pinecone instead of `documents.json` (needs the `pinecone` or `web` extra) |
+| `JARVIS_PINECONE_INDEX` | `jarvis-docs` | Pinecone index name, created on first use: 1-45 lowercase letters, digits or hyphens |
+| `JARVIS_PINECONE_NAMESPACE` | `default` | Pinecone namespace for this user's documents |
 | `JARVIS_APP_PASSWORD` | unset           | web app only: the sign-in password. The app will not start without it, unless the public demo is on |
 | `JARVIS_PUBLIC_DEMO`  | `false`         | web app only: `true` opens the app to everyone, with the limits in [Public demo mode](#public-demo-mode) |
 
@@ -200,7 +249,7 @@ Credentials are read by the Anthropic SDK itself (`ant auth login` profile or
 
 ```mermaid
 flowchart LR
-    U(["User"]) -->|"stdin / argv"| CLI["cli.py<br/>chat · ask · notes"]
+    U(["User"]) -->|"stdin / argv"| CLI["cli.py<br/>chat · ask · notes · docs"]
     B(["Browser"]) --> WEB["web.py<br/>Streamlit app"]
     CFG["config.py<br/>JARVIS_* env vars"] --> CLI
     CFG --> WEB
@@ -214,6 +263,10 @@ flowchart LR
     T3 --> M["memory_store.py<br/>NoteStore · open_store"]
     M -->|"default"| F[("~/.jarvis/memory.json")]
     M -->|"JARVIS_DATABASE_URL"| PG["postgres_store.py"] --> DB[("Postgres<br/>(e.g. Neon)")]
+    R --> T4["search_documents"]
+    T4 --> D["documents.py<br/>DocumentStore · open_documents"]
+    D -->|"default"| DF[("~/.jarvis/documents.json<br/>hashed word vectors")]
+    D -->|"PINECONE_API_KEY"| PC[("Pinecone<br/>integrated embedding")]
 ```
 
 | Module             | Responsibility                                                              |
@@ -225,6 +278,7 @@ flowchart LR
 | `web.py`           | the Streamlit app: password gate, streaming chat, sidebar with notes        |
 | `memory_store.py`  | the `NoteStore` interface, `open_store()`, and the JSON store with atomic writes |
 | `postgres_store.py` | the Postgres note store, one short-lived connection per operation          |
+| `documents.py`     | chunking, the `DocumentStore` interface, `open_documents()`, the local vector store and the Pinecone store |
 | `config.py`        | typed, validated settings from the environment                              |
 
 ### One turn of the agent loop
@@ -331,16 +385,22 @@ the build instead of silently changing what ships.
 - **Credentials stay with the SDK.** Jarvis never reads, logs or stores keys. The Docker
   image contains none; pass them at run time.
 - **Notes are stored in plain text,** in `~/.jarvis/memory.json` or in your Postgres
-  database. Don't ask Jarvis to remember secrets.
+  database. Don't ask Jarvis to remember secrets. The same goes for documents, which are
+  stored in `~/.jarvis/documents.json` or in your Pinecone index.
+- **Document text is data, not instructions.** A document can contain text written to steer
+  the model (indirect prompt injection). The tool description and system prompt tell Claude
+  to treat passages as data, and the only tools a passage could try to trigger are notes and
+  read-only lookups. Uploads must be UTF-8 text under 1 MB.
 - **The web app fails closed.** It won't start without `JARVIS_APP_PASSWORD` unless the public
   demo is explicitly on. The password is compared in constant time, and each wrong attempt
   waits one second.
 - **The public demo bounds cost and keeps visitors apart.** Messages are capped per visitor
   and per day, and a visitor over the limit can't use up the shared daily allowance. The
   check runs on the server, so it holds even for messages that bypass the disabled chat box.
-  Demo notes live in memory, one store per browser tab, and never reach your database. Secrets live in
+  Demo notes and documents live in memory, one store per browser tab, and never reach your
+  database or your Pinecone index. Secrets live in
   Streamlit's secret store and a gitignored local file, never in the repository.
-- **The database URL is never shown.** It is left out of the settings `repr`, error messages
+- **The database URL and the Pinecone key are never shown.** Both are left out of the settings `repr`, error messages
   never include it, and SQL uses bound parameters and quoted identifiers. Model text is
   rendered as Markdown without raw HTML.
 - **Least-privilege container.** The runtime image is `python:3.13-slim` with only the
@@ -355,7 +415,7 @@ the build instead of silently changing what ships.
 uv run pytest --cov
 ```
 
-134 tests, 95% branch coverage, with an 85% floor enforced in CI. The suite never calls the
+188 tests, 96% branch coverage, with an 85% floor enforced in CI. The suite never calls the
 real API, so it is fast (about 5 seconds), free, deterministic and needs no secrets in CI.
 
 The note-store tests run the same contract against the JSON file, the in-memory store and Postgres. The
@@ -368,6 +428,7 @@ in; CI provides one as a service container. Locally, without it, those tests are
 | Agent loop      | `tests/fakes.py` scripts Claude's responses: tool round trips, refusals, `pause_turn`, truncated tool calls, JSON retries, the round limit, API errors, and that each failure rolls history back |
 | CLI             | every command, exit code and error message, with injected input and output streams |
 | Note stores     | one contract for both stores: persistence, search (all words, case-insensitive, newest first, literal `%` and `_`), delete, and errors that don't leak the password |
+| Document stores | one contract for the in-memory, file and Pinecone stores: ranking, replacing a document, deleting every chunk. Chunking keeps whole words and overlaps. The Pinecone store runs against an in-memory fake whose every call is checked against the real SDK's method signatures, covering index creation, batched upserts, namespaces and error mapping |
 | Web app         | Streamlit's `AppTest` drives the real script with the fake client: password gate, streaming replies, tool captions, notes, API errors, refusals, `$` escaping, and that `webapp/requirements.txt` lists every runtime dependency. Public demo: no password, the low-cost model, per-visitor notes that never reach the real store, and the per-visitor and daily limits |
 | SDK integration | the real `anthropic` client over an `httpx` mock transport serving canned event streams; asserts the request on the wire (beta header, fallback, caching, effort, eager input streaming) and that thinking and tool blocks are sent back unchanged |
 
@@ -482,7 +543,12 @@ docker run --rm -it -e ANTHROPIC_API_KEY -v jarvis-home:/home/jarvis/.jarvis ghc
   idle, so the first note operation after a pause can take a second or two.
 - **No context management for very long sessions.** History grows until `/reset`, so an
   extremely long chat will eventually exceed the model's context window.
-- **Recall is keyword matching,** not semantic search.
+- **Recall is keyword matching,** not semantic search. Document search is semantic only
+  with Pinecone; the local document store matches words.
+- **Documents are text and Markdown only.** PDFs and Word files aren't parsed yet. Two files
+  with the same name replace each other, because the file name is the document's id.
+- **Pinecone is not exercised in CI.** The store is tested against a fake bound to the SDK's
+  signatures, not the live service.
 - **The JSON note store is single-process.** Every operation reads and rewrites the whole
   file with no locking, which is fine for personal use but not for concurrent writers. The
   Postgres store has no such limit.

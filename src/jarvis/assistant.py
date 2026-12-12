@@ -25,7 +25,9 @@ heavy Markdown.
 You have tools for the current date and time, exact arithmetic, and a long-term memory of \
 notes about the user that persists between conversations. Check memory with `recall` when \
 earlier facts or preferences could matter, and save lasting facts with `remember` when the \
-user shares them or asks you to. Only say you did something when a tool result confirms it."""
+user shares them or asks you to. When a `search_documents` tool is available, use it for \
+questions the user's own documents may answer, base the answer on the passages it returns, \
+and name the source document. Only say you did something when a tool result confirms it."""
 
 # Server-side refusal fallback: if the model declines for policy reasons, the API re-runs the
 # request on the model's default fallback inside the same call. On a model without fallbacks,

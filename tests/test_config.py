@@ -53,3 +53,26 @@ def test_database_url_must_be_postgres() -> None:
     with pytest.raises(ConfigError, match="JARVIS_DATABASE_URL") as caught:
         Settings.from_env({"JARVIS_DATABASE_URL": "mysql://u:s3cret@host/db"})
     assert "s3cret" not in str(caught.value)
+
+
+def test_pinecone_settings() -> None:
+    settings = Settings.from_env(
+        {
+            "PINECONE_API_KEY": " pk-secret ",
+            "JARVIS_PINECONE_INDEX": "my-docs-2",
+            "JARVIS_PINECONE_NAMESPACE": "salman",
+        }
+    )
+    assert settings.pinecone_api_key == "pk-secret"
+    assert settings.pinecone_index == "my-docs-2"
+    assert settings.pinecone_namespace == "salman"
+    assert "pk-secret" not in repr(settings)
+    defaults = Settings.from_env({})
+    assert defaults.pinecone_api_key is None
+    assert (defaults.pinecone_index, defaults.pinecone_namespace) == ("jarvis-docs", "default")
+
+
+@pytest.mark.parametrize("name", ["My_Docs", "-docs", "docs-", "a" * 46])
+def test_pinecone_index_name_is_validated(name: str) -> None:
+    with pytest.raises(ConfigError, match="JARVIS_PINECONE_INDEX"):
+        Settings.from_env({"JARVIS_PINECONE_INDEX": name})

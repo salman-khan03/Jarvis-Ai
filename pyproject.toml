@@ -14,11 +14,15 @@ jarvis = "jarvis.cli:main"
 
 [project.optional-dependencies]
 web = [
+    "pinecone>=11.0.0",
     "psycopg[binary]>=3.3.10",
     "streamlit>=1.68.0",
 ]
 postgres = [
     "psycopg[binary]>=3.3.10",
+]
+pinecone = [
+    "pinecone>=11.0.0",
 ]
 
 [build-system]
