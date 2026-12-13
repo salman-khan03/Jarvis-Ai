@@ -15,6 +15,21 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_MAX_TOKENS = 8192
 
 
+ENV_FILES = (".env.local", ".env")
+
+
+def load_env_files() -> None:
+    """Load `.env.local`, then `.env`, each from the working directory or its nearest parent
+    that has one. Real environment variables win over both, and `.env.local` over `.env`
+    (load_dotenv never overwrites a variable that is already set)."""
+    from dotenv import find_dotenv, load_dotenv
+
+    for name in ENV_FILES:
+        path = find_dotenv(name, usecwd=True)
+        if path:
+            load_dotenv(path)
+
+
 class ConfigError(ValueError):
     """Raised when an environment variable holds an invalid value."""
 

@@ -204,6 +204,21 @@ def test_services_require_groq_and_database() -> None:
         load_services({}, make_client=SimpleNamespace, migrate=False)
 
 
+@pytest.mark.parametrize(
+    ("url", "problem"),
+    [
+        ("postgresql://u:secret@ep-lucky-...neon.tech/db", "invalid host name"),
+        ("postgresql://u:secret@/db", "invalid host name"),
+        ("psql 'postgresql://u:secret@host/db'", "must be a URL"),
+        ("mysql://u:secret@host/db", "must be a URL"),
+    ],
+)
+def test_services_reject_a_malformed_database_url(url: str, problem: str) -> None:
+    with pytest.raises(ConfigError, match=problem) as caught:
+        _load(DATABASE_URL=url)
+    assert "secret" not in str(caught.value)  # never echo the password
+
+
 def test_services_default_to_groq_without_openrouter() -> None:
     svc = _load()
     assert svc.openrouter is None

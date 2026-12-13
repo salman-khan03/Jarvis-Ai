@@ -166,6 +166,22 @@ def test_entry_loads_dotenv_without_overriding_the_environment(
     assert os.environ["JARVIS_MAX_TOKENS"] == "100"
 
 
+def test_entry_prefers_env_local_over_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    local, shared = tmp_path / "from-local", tmp_path / "from-env"
+    (tmp_path / ".env").write_text(f"JARVIS_HOME={shared}\n", encoding="utf-8")
+    (tmp_path / ".env.local").write_text(f"JARVIS_HOME={local}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("JARVIS_HOME")
+
+    assert entry(["notes"]) == 0
+    capsys.readouterr()
+    import os
+
+    assert os.environ["JARVIS_HOME"] == str(local)
+
+
 def _status_error(cls: type[groq.APIStatusError], status: int) -> groq.APIStatusError:
     request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
     response = httpx.Response(status, request=request)

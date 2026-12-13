@@ -17,12 +17,11 @@ import groq
 import hud
 import pandas as pd
 import streamlit as st
-from dotenv import find_dotenv, load_dotenv
 
 import jarvis.services as shared
 from jarvis.accounts import AccountError, User
 from jarvis.assistant import JarvisError
-from jarvis.config import ConfigError
+from jarvis.config import ConfigError, load_env_files
 from jarvis.evals import DEFAULT_CASES, run_eval, to_rows
 from jarvis.pg_memory import PgMemoryStore
 from jarvis.providers import API_ERRORS, ModelChoice, UnknownModel, describe_api_error
@@ -37,8 +36,8 @@ VOICES = ("troy", "daniel", "austin", "autumn", "diana", "hannah")
 
 
 def load_environment() -> None:
-    """.env for local runs; Streamlit secrets when deployed. Real env vars win over both."""
-    load_dotenv(find_dotenv(usecwd=True))
+    """.env.local / .env for local runs; Streamlit secrets when deployed. Real env vars win."""
+    load_env_files()
     try:
         for key, value in st.secrets.items():
             if isinstance(value, str):

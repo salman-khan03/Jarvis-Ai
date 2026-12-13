@@ -569,8 +569,8 @@ def create_app(services: Services, config: ApiConfig) -> FastAPI:
 
 
 def create_app_from_env() -> FastAPI:  # pragma: no cover - wiring for uvicorn
-    from dotenv import find_dotenv, load_dotenv
+    from jarvis.config import load_env_files
 
-    load_dotenv(find_dotenv(usecwd=True))
+    load_env_files()
     logging.basicConfig(level=logging.INFO)
     return create_app(load_services(), ApiConfig.from_env())

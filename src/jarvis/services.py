@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from jarvis.accounts import AccountService
 from jarvis.assistant import Jarvis
@@ -27,6 +28,30 @@ from jarvis.providers import (
 from jarvis.webapp import WebConfig
 
 REQUIRED = ("GROQ_API_KEY", "DATABASE_URL")
+
+
+def check_database_url(url: str) -> None:
+    """Reject a malformed DATABASE_URL with a clear message, before anything connects.
+
+    A pasted placeholder (`ep-...neon.tech`) or a copied `psql '...'` command otherwise fails
+    deep inside the driver with an opaque error. The message never echoes the URL: it holds
+    the database password.
+    """
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname or ""
+    except ValueError:
+        parts, host = None, ""
+    if parts is None or parts.scheme not in ("postgres", "postgresql"):
+        raise ConfigError(
+            "DATABASE_URL must be a URL starting with postgresql:// "
+            "(copy the connection string from the Neon dashboard)."
+        )
+    if not host or not all(host.split(".")):
+        raise ConfigError(
+            "DATABASE_URL has an invalid host name. Paste the full connection string from "
+            "the Neon dashboard, not a shortened example."
+        )
 
 
 @dataclass(frozen=True)
@@ -75,6 +100,7 @@ def load_services(
     missing = [name for name in REQUIRED if not env.get(name, "").strip()]
     if missing:
         raise ConfigError(f"missing required setting(s): {', '.join(missing)}")
+    check_database_url(env["DATABASE_URL"])
     settings = Settings.from_env(env)
     web = WebConfig.from_env(env)
     if make_client is None:

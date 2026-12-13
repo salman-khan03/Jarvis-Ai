@@ -9,11 +9,10 @@ from collections.abc import Callable, Sequence
 from typing import Any, TextIO
 
 import groq
-from dotenv import find_dotenv, load_dotenv
 
 from jarvis import __version__
 from jarvis.assistant import Jarvis, JarvisError, Reply
-from jarvis.config import ConfigError, Settings
+from jarvis.config import ConfigError, Settings, load_env_files
 from jarvis.memory_store import MemoryStore, MemoryStoreError
 from jarvis.providers import describe_api_error as describe_api_error
 from jarvis.tools import ToolOutcome, ToolRegistry, default_tools
@@ -166,7 +165,7 @@ def main(
 def entry(argv: Sequence[str] | None = None) -> int:
     """Console entry point: load a .env file (searched upward from the current directory),
     then run. Variables already set in the environment win over the file."""
-    load_dotenv(find_dotenv(usecwd=True))
+    load_env_files()
     use_utf8(sys.stdout)
     use_utf8(sys.stderr)
     return main(argv)
