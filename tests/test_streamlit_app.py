@@ -27,6 +27,7 @@ from tests.conftest import fake_embed
 from tests.fakes import HybridClient, text_turn, tool_turn
 
 APP = Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"
+ROOT_ENTRY = APP.parents[1] / "streamlit_app.py"  # Streamlit's default entry file
 sys.path.insert(0, str(APP.parent))  # the app imports its sibling module `hud`
 
 PASSWORD = "correct horse battery"
@@ -55,8 +56,8 @@ def app_services(
     st.cache_resource.clear()
 
 
-def signed_up(app_services: SimpleNamespace) -> tuple[AppTest, str]:
-    at = AppTest.from_file(str(APP), default_timeout=60)
+def signed_up(app_services: SimpleNamespace, entry: Path = APP) -> tuple[AppTest, str]:
+    at = AppTest.from_file(str(entry), default_timeout=60)
     at.run()
     username = f"stark_{uuid.uuid4().hex[:8]}"
     # Sign-in form: inputs 0-1; sign-up form: inputs 2-4.
@@ -131,3 +132,11 @@ def test_every_page_renders(app_services: SimpleNamespace) -> None:
         at.switch_page(f"screens/{page}.py").run()
         assert not at.exception, (page, at.exception)
         assert heading in all_markdown(at), page
+
+
+def test_root_entry_file_runs_the_same_site(app_services: SimpleNamespace) -> None:
+    at, username = signed_up(app_services, ROOT_ENTRY)
+    assert f"at your service, {username}" in all_markdown(at)
+    at.switch_page("app/screens/memory.py").run()
+    assert not at.exception, at.exception
+    assert "Long-term memory" in all_markdown(at)

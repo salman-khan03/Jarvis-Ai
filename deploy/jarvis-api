@@ -1,0 +1,9 @@
+#!/bin/sh
+# The FastAPI backend used by the phone and web apps.
+# Proxy headers: a hosted container sits behind a proxy; without trusting it every visitor has the
+# proxy's IP and the per-IP sign-in limit would throttle all users together. The container is only
+# reachable through that proxy, so trusting its X-Forwarded-For header is safe. (Set through the
+# environment so the shell never sees a bare '*'.)
+export FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-*}"
+exec uvicorn jarvis.api:create_app_from_env --factory \
+  --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers

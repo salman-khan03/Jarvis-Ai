@@ -1,12 +1,14 @@
-.git
-.github
-.venv
+# Secrets never go into the image: the host injects them as environment variables.
 .env
-**/__pycache__
-.pytest_cache
-.mypy_cache
-.ruff_cache
+.env.*
+.streamlit/secrets.toml
+.git/
+.github/
+.venv/
+mobile/
+tests/
+**/__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 .coverage
-coverage.xml
-dist
-tests

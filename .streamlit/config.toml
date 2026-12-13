@@ -1,0 +1,20 @@
+[server]
+# Uploads are also size-checked in jarvis.rag; this stops oversized requests earlier.
+maxUploadSize = 10
+enableXsrfProtection = true
+runOnSave = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# Do not show stack traces to users of the public app.
+showErrorDetails = "none"
+toolbarMode = "viewer"
+
+[theme]
+base = "dark"
+primaryColor = "#00e5ff"
+backgroundColor = "#030812"
+secondaryBackgroundColor = "#0a1626"
+textColor = "#d6f6ff"

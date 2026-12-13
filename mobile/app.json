@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "JARVIS",
+    "slug": "jarvis-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.example.jarvis"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#05080f",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.example.jarvis"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "name": "JARVIS",
+      "themeColor": "#05080f",
+      "backgroundColor": "#05080f"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "JARVIS uses the microphone so you can talk to it."
+        }
+      ],
+      "expo-asset"
+    ],
+    "scheme": "jarvis",
+    "backgroundColor": "#05080f",
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "eas": {
+        "projectId": "3fe5636b-6ed3-440a-94b1-7600733aae9e"
+      }
+    }
+  }
+}
