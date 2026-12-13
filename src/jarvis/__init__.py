@@ -1,4 +1,4 @@
-"""Jarvis: a personal AI assistant in your terminal, powered by Claude."""
+"""Jarvis: a personal AI assistant in your terminal, powered by Groq."""
 
 from importlib.metadata import PackageNotFoundError, version
 

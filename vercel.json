@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "index.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{mobile/**,tests/**,deploy/**,.github/**,**/tests/**,**/share/jupyter/**,**/pyarrow/include/**,**/pyarrow/libarrow_flight*,**/pyarrow/libarrow_python_flight*,**/pyarrow/_flight*}"
+    }
+  }
+}

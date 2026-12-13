@@ -1,32 +1,31 @@
 [project]
 name = "jarvis"
 version = "0.1.0"
-description = "Jarvis: a personal AI assistant in your terminal, powered by Claude."
+description = "Jarvis: a personal AI assistant in your terminal, powered by Groq."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=2.19,<3",
+    "argon2-cffi>=25.1.0",
+    "ddgs>=9.16.1",
+    "fastapi>=0.168.0",
+    "fastembed>=0.9.1",
+    "groq>=1.7.0",
+    "httpx>=0.29.0",
+    "openai>=3.68.0",
+    "pgvector>=0.5.1",
+    "psycopg[binary,pool]>=3.3.10",
+    "pydantic>=2.14.4",
+    "pyjwt>=2.15.1",
+    "pypdf>=7.3.1",
+    "python-dotenv>=1.2.4",
+    "python-multipart>=0.0.34",
+    "streamlit>=1.68.0",
     "tzdata>=2024.1",
+    "uvicorn>=0.56.0",
 ]
 
 [project.scripts]
-jarvis = "jarvis.cli:main"
-
-[project.optional-dependencies]
-web = [
-    "pinecone>=11.0.0",
-    "psycopg[binary]>=3.3.10",
-    "streamlit>=1.68.0",
-]
-postgres = [
-    "psycopg[binary]>=3.3.10",
-]
-pinecone = [
-    "pinecone>=11.0.0",
-]
-mcp = [
-    "mcp>=2.3.0",
-]
+jarvis = "jarvis.cli:entry"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
@@ -52,6 +51,10 @@ python_version = "3.11"
 strict = true
 files = ["src", "tests"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["pgvector.*", "fastembed.*", "ddgs.*", "pypdf.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
