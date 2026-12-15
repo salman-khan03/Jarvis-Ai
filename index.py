@@ -1,7 +1,7 @@
 """Vercel entry point: the Streamlit website at `/` and the REST API at `/api`.
 
 Vercel finds `index.py` at the repo root and serves its ASGI `app`. Run the same app
-locally with:  uv run uvicorn index:app --port 8000
+locally with:  uvicorn index:app --port 8000
 """
 
 import sys

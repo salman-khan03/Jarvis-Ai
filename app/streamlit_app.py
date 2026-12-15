@@ -1,4 +1,4 @@
-"""JARVIS website (Streamlit). Run with:  uv run streamlit run app/streamlit_app.py
+"""JARVIS website (Streamlit). Run with:  streamlit run app/streamlit_app.py
 
 Entry point only: page setup, sign-in gate, sidebar and navigation. Page content is in
 app/views.py; the agent and everything behind it is the shared `jarvis` package.

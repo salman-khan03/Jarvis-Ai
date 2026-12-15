@@ -46,10 +46,22 @@ reproducible builds and a tag-driven release pipeline.
 
 ## Quick start
 
-Requirements: Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+Requirements: Python 3.11+ and pip.
 
 ```bash
-git clone https://github.com/salman-khan03/Jarvis-Ai.git jarvis && cd jarvis && uv sync
+git clone https://github.com/salman-khan03/Jarvis-Ai.git jarvis && cd jarvis
+```
+
+Create a virtual environment and activate it (on Windows: `.venv\Scripts\activate`):
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+```
+
+Install the pinned dependencies and Jarvis itself:
+
+```bash
+pip install -r requirements.txt -e .
 ```
 
 Create an API key in the [Groq console](https://console.groq.com/keys) and put it in a `.env`
@@ -62,10 +74,10 @@ echo "GROQ_API_KEY=gsk_..." > .env
 Jarvis loads `.env` at startup, searching upward from the current directory. Variables already
 set in the environment take precedence over the file, so `export GROQ_API_KEY=...` works too.
 
-Start a conversation:
+Start a conversation (with the virtual environment active):
 
 ```bash
-uv run jarvis
+jarvis
 ```
 
 ## Usage
@@ -215,9 +227,22 @@ is reported rather than overwritten.
 streams are all parameters, which is what lets the tests drive every path without a
 network, a terminal or the real time.
 
-**Locked, reproducible environments.** `uv.lock` pins the full dependency graph, and CI, the
-Docker build and releases all install with `uv sync --locked`, so a drifted lockfile fails
-the build instead of silently changing what ships.
+**Pinned, reproducible environments.** `pyproject.toml` declares the dependencies with
+minimum versions; `requirements.txt` pins every package the app needs at an exact version, and
+`requirements-dev.txt` adds the pinned dev tools. CI, the Docker build, Vercel and the dev
+container all install from those files, so they run the versions that were tested. After
+changing dependencies in `pyproject.toml`, regenerate the pins from a fresh Python 3.11
+environment (the oldest supported):
+
+```bash
+python3.11 -m venv /tmp/pins && /tmp/pins/bin/pip install .
+```
+
+```bash
+/tmp/pins/bin/pip freeze --exclude jarvis > requirements.txt
+```
+
+Then add any changed dev tools to `requirements-dev.txt` the same way.
 
 ## Failure handling
 
@@ -253,11 +278,14 @@ the build instead of silently changing what ships.
 ## Testing
 
 ```bash
-uv run pytest --cov
+pytest --cov
 ```
 
-100 tests, 98% branch coverage, with an 85% floor enforced in CI. The suite never calls the
-real API, so it is fast (about 3 seconds), free, deterministic and needs no secrets in CI.
+263 tests, 98% branch coverage, with an 85% floor enforced in CI. The suite never calls the
+real API, so it is fast (about 6 seconds), free, deterministic and needs no secrets in CI.
+55 of the tests need Postgres with pgvector: set `JARVIS_TEST_DATABASE_URL` to a scratch
+database to run them (CI starts one). Without it they are skipped and coverage falls below
+the floor.
 
 | Layer           | What it covers                                                                  |
 |-----------------|---------------------------------------------------------------------------------|
@@ -269,10 +297,11 @@ real API, so it is fast (about 3 seconds), free, deterministic and needs no secr
 ## Development
 
 ```bash
-uv sync                                    # install, including dev tools
-uv run ruff check . && uv run ruff format --check .
-uv run mypy                                # strict mode
-uv run pytest --cov
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt -e .   # pinned dependencies and dev tools
+ruff check . && ruff format --check .
+mypy                                       # strict mode
+pytest --cov
 ```
 
 All four run in CI and must pass before merging.
@@ -329,7 +358,7 @@ flowchart LR
     end
     G["git tag vX.Y.Z"] --> R0
     subgraph REL ["release.yml"]
-        R0["ci.yml<br/>(reused)"] --> B["tag == version?<br/>uv build"]
+        R0["ci.yml<br/>(reused)"] --> B["tag == version?<br/>python -m build"]
         B --> GR["GitHub Release<br/>wheel + sdist"]
         B --> IMG["image → GHCR"]
     end
@@ -343,14 +372,10 @@ flowchart LR
   wheel and sdist as a GitHub Release and pushes the image to
   `ghcr.io/salman-khan03/jarvis-ai`, tagged with the version (`0.2.0` and `0.2`).
 
-To cut a release:
+To cut a release, set `version` in `pyproject.toml` (for example to `0.2.0`), then:
 
 ```bash
-uv version --bump minor
-```
-
-```bash
-git commit -am "Release v$(uv version --short)" && git tag "v$(uv version --short)" && git push --follow-tags
+git commit -am "Release v0.2.0" && git tag v0.2.0 && git push --follow-tags
 ```
 
 Run the released image:
@@ -371,7 +396,7 @@ One Vercel project serves everything from one URL:
 `index.py` builds the combined app (`jarvis.web.create_web_app`); `vercel.json` sets the
 function's maximum duration and keeps the phone app, tests and unused library files out of the
 bundle, which must stay under Vercel's 500 MB Python limit. Run the same app locally with
-`uv run uvicorn index:app --port 8000`.
+`uvicorn index:app --port 8000`.
 
 1. Push the repo to GitHub, then in Vercel choose **Add New → Project** and import it. Vercel
    detects the Python app from `index.py`; no build settings are needed.
