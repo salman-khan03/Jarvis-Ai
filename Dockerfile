@@ -1,6 +1,6 @@
 # One image for every server: the API (default) and the Streamlit website (`jarvis-web`).
 # For running locally or self-hosting; production runs on Vercel (index.py). CI builds and smoke-tests it.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
