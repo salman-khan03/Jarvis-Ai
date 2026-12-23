@@ -17,3 +17,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # New Python versions come out before every dependency has wheels for them, which breaks
+      # the image build. Move to one by hand, together with the test matrix in ci.yml.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
