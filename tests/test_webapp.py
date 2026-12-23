@@ -6,10 +6,12 @@ import groq
 import httpx
 import pytest
 
+from jarvis.assistant import JarvisError
 from jarvis.config import ConfigError, Settings
 from jarvis.db import Database, InteractionRow
 from jarvis.guard import PromptGuard
 from jarvis.webapp import (
+    MAX_MESSAGE_CHARS,
     WEB_SYSTEM_PROMPT,
     RateLimited,
     UsageSummary,
@@ -135,6 +137,21 @@ def test_injection_is_blocked_before_the_model_is_called(tmp_path: Path) -> None
     assert client.calls == []
     assert db.recorded[0]["blocked"] is True
     assert jarvis.history == []
+
+
+def test_overlong_messages_are_refused_before_any_api_call(tmp_path: Path) -> None:
+    jarvis, client = agent(tmp_path, [])
+    guard_client = ScriptedClient([])
+    with pytest.raises(JarvisError, match="8,000 characters"):
+        run_turn(
+            jarvis,
+            cast(Database, FakeDB()),
+            1,
+            "x" * (MAX_MESSAGE_CHARS + 1),
+            config=WebConfig(),
+            guard=PromptGuard(guard_client),
+        )
+    assert client.calls == guard_client.calls == []
 
 
 def test_guard_can_be_disabled(tmp_path: Path) -> None:

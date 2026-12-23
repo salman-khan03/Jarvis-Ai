@@ -40,6 +40,7 @@ from jarvis.services import Services, load_services
 from jarvis.tools import ToolOutcome
 from jarvis.voice import VoiceUnavailable, speakable, synthesize, transcribe
 from jarvis.webapp import (
+    MAX_MESSAGE_CHARS,
     RateLimited,
     build_agent,
     check_rate_limit,
@@ -52,7 +53,6 @@ log = logging.getLogger("jarvis.api")
 
 TOKEN_ISSUER = "jarvis"
 MIN_SECRET_LENGTH = 32
-MAX_MESSAGE_CHARS = 8000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 # Multipart overhead on top of the largest file we accept.
 MAX_BODY_BYTES = max(MAX_UPLOAD_BYTES, MAX_AUDIO_BYTES) + 512 * 1024
