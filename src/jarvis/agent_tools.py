@@ -14,7 +14,7 @@ import httpx
 from pydantic import Field
 
 from jarvis.guard import PromptGuard
-from jarvis.rag import KnowledgeBase
+from jarvis.rag import PassageSearch
 from jarvis.tools import Tool, ToolError, _Input
 
 SearchFn = Callable[[str, int], list[dict[str, str]]]
@@ -63,7 +63,7 @@ def _screen(guard: PromptGuard | None, texts: list[str]) -> list[str]:
     return guard.filter(texts)[0] if guard else texts
 
 
-def knowledge_tools(kb: KnowledgeBase, guard: PromptGuard | None = None) -> list[Tool]:
+def knowledge_tools(kb: PassageSearch, guard: PromptGuard | None = None) -> list[Tool]:
     def search_documents(args: SearchDocumentsInput) -> str:
         hits = kb.search(args.query, args.limit)
         if not hits:

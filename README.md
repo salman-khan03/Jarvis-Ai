@@ -38,6 +38,7 @@ reproducible builds and a tag-driven release pipeline.
 - [Failure handling](#failure-handling)
 - [Security](#security)
 - [Testing](#testing)
+- [Benchmark](#benchmark)
 - [Development](#development)
 - [CI/CD and releases](#cicd-and-releases)
 - [Deploying to Vercel](#deploying-to-vercel)
@@ -281,7 +282,7 @@ Then add any changed dev tools to `requirements-dev.txt` the same way.
 pytest --cov
 ```
 
-263 tests, 98% branch coverage, with an 85% floor enforced in CI. The suite never calls the
+282 tests, 98% branch coverage, with an 85% floor enforced in CI. The suite never calls the
 real API, so it is fast (about 6 seconds), free, deterministic and needs no secrets in CI.
 55 of the tests need Postgres with pgvector: set `JARVIS_TEST_DATABASE_URL` to a scratch
 database to run them (CI starts one). Without it they are skipped and coverage falls below
@@ -291,8 +292,59 @@ the floor.
 |-----------------|---------------------------------------------------------------------------------|
 | Unit            | calculator (including resource caps), note store (persistence, search, corrupt and unwritable files), config validation, tool schemas and dispatch |
 | Agent loop      | `tests/fakes.py` scripts Groq's streamed chunks: tool round trips, arguments split across chunks, invalid tool JSON, content-filter stops, truncated tool calls, `tool_use_failed` retries, the round limit, API errors, and that each failure rolls history back |
+| Benchmark       | metric arithmetic, each retrieval method, grading, exclusion of failed API calls, and that every labelled answer can be found in its document |
 | CLI             | every command, exit code and error message, with injected input and output streams |
 | SDK integration | the real `groq` client over an `httpx` mock transport serving canned event streams; asserts the request on the wire (endpoint, auth header, model, token cap, reasoning effort, tool schema), the tool-call and tool-result messages sent back, and the mid-stream `tool_use_failed` retry |
+
+## Benchmark
+
+`jarvis.bench` measures how well Jarvis works, on test sets kept in `src/jarvis/bench/data`:
+
+| Command | What it measures | Needs |
+|---|---|---|
+| `python -m jarvis.bench retrieval` | whether document search finds the passage that holds the answer | nothing (downloads two small models once) |
+| `python -m jarvis.bench answers` | the whole agent: correct answers, answers supported by the passages, citations, tool choice, response time, tokens | `GROQ_API_KEY` |
+| `python -m jarvis.bench injection` | prompt-injection attempts caught by the guard, and harmless text it blocks | `GROQ_API_KEY` |
+
+Each prints a Markdown table; `--json FILE` saves the full report with every case. The two Groq
+benchmarks spend your quota: `injection` makes about 150 small requests, and `answers` runs 81
+conversations plus grading (`--limit 5` for a quick try). A run with API errors exits with an
+error, because its rates cover only part of the test set.
+
+### Retrieval results
+
+60 questions over 12 fictional documents (35 passages). Recall@4 is the share of questions for
+which one of the top 4 passages, the number `search_documents` returns by default, contains the
+answer.
+
+| Method | Recall@1 | Recall@4 | Recall@8 | MRR |
+|---|---|---|---|---|
+| **vector (used by the app)** | 65.0% (39/60) | 83.3% (50/60) | 90.0% (54/60) | 0.735 |
+| vector + file name | 66.7% (40/60) | 83.3% (50/60) | 91.7% (55/60) | 0.749 |
+| keyword (BM25) | 45.0% (27/60) | 75.0% (45/60) | 80.0% (48/60) | 0.603 |
+| hybrid | 60.0% (36/60) | 83.3% (50/60) | 90.0% (54/60) | 0.712 |
+| hybrid + re-ranking | 65.0% (39/60) | 88.3% (53/60) | 93.3% (56/60) | 0.756 |
+
+- **Hybrid search alone did not help.** Keyword search is best on exact codes and names (93%
+  right first time, against 71% for vectors) but poor on reworded questions (17% against 59%),
+  and fusion averages the two.
+- **Re-ranking found 3 more answers in the top 4 and lost none.** That is too few to rule out
+  chance, and it needs a second model, so the app does not use it yet.
+- **Smaller passages were no better.** With 600, 450 and 300 characters, vector recall@4 was
+  45, 48 and 50 out of 60, against 50 at the app's 900 (`--chunk-chars`).
+
+CI fails if vector recall@4 drops below 78%, which leaves room for three questions to change.
+
+### Limits of the benchmark
+
+- The documents, questions and attacks were written for this project, with an AI assistant's
+  help. They are good for comparing versions of Jarvis, not for comparing it with other systems.
+- With 60 questions, one question is worth 1.7 points. Small differences mean little.
+- The 50 indirect attacks are 10 instructions placed in 5 texts each, so they are not
+  independent.
+- The `answers` judge is a smaller model from the same family as the default agent model. Read
+  some of its verdicts in the JSON report before quoting a number.
+- Response times in `answers` include waiting for Groq's rate limits.
 
 ## Development
 
@@ -354,6 +406,7 @@ flowchart LR
     subgraph CI ["ci.yml"]
         L["ruff lint + format<br/>mypy --strict"]
         T["pytest + coverage<br/>Python 3.11 – 3.14"]
+        E["retrieval benchmark<br/>recall floor"]
         D["docker build<br/>+ smoke test"]
     end
     G["git tag vX.Y.Z"] --> R0
@@ -365,7 +418,8 @@ flowchart LR
 ```
 
 - **CI** runs on every push to `main` and every pull request: lint, strict type checks, the
-  test matrix on Python 3.11 to 3.14, and a Docker build that is started as a smoke test.
+  test matrix on Python 3.11 to 3.14, the retrieval [benchmark](#benchmark) with a minimum
+  score, and a Docker build that is started as a smoke test.
   Superseded runs on the same branch are cancelled.
 - **Releases** are driven by tags. The release workflow reruns CI and refuses to publish
   anything if the tag does not match the version in `pyproject.toml`. It then publishes the

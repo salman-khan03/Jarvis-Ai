@@ -6,6 +6,7 @@ import io
 import re
 from dataclasses import dataclass
 from pathlib import PurePath
+from typing import Protocol
 
 from jarvis.db import ChunkHit, Database, DocumentRow
 from jarvis.embeddings import Embedder
@@ -86,6 +87,12 @@ def chunk_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP)
             break
         start = max(end - overlap, start + 1)
     return [c for c in chunks if c]
+
+
+class PassageSearch(Protocol):
+    """What the search_documents tool needs: a `KnowledgeBase`, or the benchmark's index."""
+
+    def search(self, query: str, limit: int = 4) -> list[ChunkHit]: ...
 
 
 class KnowledgeBase:
