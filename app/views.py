@@ -29,7 +29,14 @@ from jarvis.rag import SUPPORTED_TYPES, IngestError, KnowledgeBase
 from jarvis.services import Services
 from jarvis.tools import ToolOutcome
 from jarvis.voice import DEFAULT_VOICE, VoiceUnavailable, synthesize, transcribe
-from jarvis.webapp import RateLimited, build_agent, run_turn, usage_summary, user_tools
+from jarvis.webapp import (
+    MAX_MESSAGE_CHARS,
+    RateLimited,
+    build_agent,
+    run_turn,
+    usage_summary,
+    user_tools,
+)
 
 IDLE_TIMEOUT_SECONDS = 30 * 60
 VOICES = ("troy", "daniel", "austin", "autumn", "diana", "hannah")
@@ -172,7 +179,7 @@ def chat_page(user: User) -> None:
                 if message.get("meta"):
                     st.caption(message["meta"])
 
-        prompt = st.chat_input("Ask JARVIS anything…")
+        prompt = st.chat_input("Ask JARVIS anything…", max_chars=MAX_MESSAGE_CHARS)
         if audio is not None:
             data = audio.getvalue()
             digest = hashlib.sha256(data).hexdigest()
