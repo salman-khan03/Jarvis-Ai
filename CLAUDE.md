@@ -12,7 +12,7 @@ environment or a `.env` file, which `cli.entry` loads.
 - Benchmark: `python -m jarvis.bench retrieval` (no key). Run it when search, chunking or embeddings
   change, and update the README table. Never edit the test data to raise a score.
 
-Lint, types and tests must pass before a change is done; CI runs the same commands.
+Lint, types and tests must pass before a change is done. There is no CI, so run them yourself.
 
 ## Rules
 
@@ -24,7 +24,7 @@ Lint, types and tests must pass before a change is done; CI runs the same comman
 - Validate every tool input with its pydantic model before running the handler.
 - When dependencies change in `pyproject.toml`, regenerate the pins: `requirements.txt` is
   `pip freeze --exclude jarvis` from a fresh Python 3.11 venv after `pip install .`, and
-  `requirements-dev.txt` adds the dev tools. CI, Docker, Vercel and the dev container install from them.
+  `requirements-dev.txt` adds the dev tools. Docker, Vercel and the dev container install from them.
 
 ## Deployment
 
