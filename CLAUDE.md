@@ -1,15 +1,16 @@
 # Jarvis
 
-Personal assistant CLI on the Groq API (Python, uv, src layout). `GROQ_API_KEY` comes from the
+Personal assistant CLI on the Groq API (Python, pip, src layout). `GROQ_API_KEY` comes from the
 environment or a `.env` file, which `cli.entry` loads.
 
 ## Commands
 
-- Install: `uv sync`
-- Test: `uv run pytest --cov` (coverage must stay at or above 85%)
-- Lint and types: `uv run ruff check . && uv run ruff format --check . && uv run mypy`
+- Install, in a virtualenv: `pip install -r requirements-dev.txt -e .`
+- Test: `pytest --cov` (coverage must stay at or above 85%). Set `JARVIS_TEST_DATABASE_URL` to a
+  scratch Postgres database with pgvector, or the database tests skip and coverage falls short.
+- Lint and types: `ruff check . && ruff format --check . && mypy`
 
-All three must pass before a change is done; CI runs the same commands.
+All three must pass before a change is done. There is no CI, so run them yourself.
 
 ## Rules
 
@@ -19,7 +20,9 @@ All three must pass before a change is done; CI runs the same commands.
   then one `tool` message per call. Roll back to the turn's checkpoint on a content-filter stop or error.
   Never edit or drop earlier messages.
 - Validate every tool input with its pydantic model before running the handler.
-- Keep `uv.lock` in sync (`uv lock`) when dependencies change; CI uses `uv sync --locked`.
+- When dependencies change in `pyproject.toml`, regenerate the pins: `requirements.txt` is
+  `pip freeze --exclude jarvis` from a fresh Python 3.11 venv after `pip install .`, and
+  `requirements-dev.txt` adds the dev tools. Docker, Vercel and the dev container install from them.
 
 ## Deployment
 

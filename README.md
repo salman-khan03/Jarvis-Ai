@@ -1,6 +1,5 @@
 # Jarvis
 
-[![CI](https://github.com/salman-khan03/Jarvis-Ai/actions/workflows/ci.yml/badge.svg)](https://github.com/salman-khan03/Jarvis-Ai/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 ![mypy: strict](https://img.shields.io/badge/mypy-strict-2a6db2)
@@ -39,17 +38,29 @@ reproducible builds and a tag-driven release pipeline.
 - [Security](#security)
 - [Testing](#testing)
 - [Development](#development)
-- [CI/CD and releases](#cicd-and-releases)
+- [Docker image](#docker-image)
 - [Deploying to Vercel](#deploying-to-vercel)
 - [Known limitations](#known-limitations)
 - [License](#license)
 
 ## Quick start
 
-Requirements: Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+Requirements: Python 3.11+ and pip.
 
 ```bash
-git clone https://github.com/salman-khan03/Jarvis-Ai.git jarvis && cd jarvis && uv sync
+git clone https://github.com/salman-khan03/Jarvis-Ai.git jarvis && cd jarvis
+```
+
+Create a virtual environment and activate it (on Windows: `.venv\Scripts\activate`):
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+```
+
+Install the pinned dependencies and Jarvis itself:
+
+```bash
+pip install -r requirements.txt -e .
 ```
 
 Create an API key in the [Groq console](https://console.groq.com/keys) and put it in a `.env`
@@ -62,10 +73,10 @@ echo "GROQ_API_KEY=gsk_..." > .env
 Jarvis loads `.env` at startup, searching upward from the current directory. Variables already
 set in the environment take precedence over the file, so `export GROQ_API_KEY=...` works too.
 
-Start a conversation:
+Start a conversation (with the virtual environment active):
 
 ```bash
-uv run jarvis
+jarvis
 ```
 
 ## Usage
@@ -215,9 +226,22 @@ is reported rather than overwritten.
 streams are all parameters, which is what lets the tests drive every path without a
 network, a terminal or the real time.
 
-**Locked, reproducible environments.** `uv.lock` pins the full dependency graph, and CI, the
-Docker build and releases all install with `uv sync --locked`, so a drifted lockfile fails
-the build instead of silently changing what ships.
+**Pinned, reproducible environments.** `pyproject.toml` declares the dependencies with
+minimum versions; `requirements.txt` pins every package the app needs at an exact version, and
+`requirements-dev.txt` adds the pinned dev tools. The Docker build, Vercel and the dev
+container all install from those files, so they run the versions that were tested. After
+changing dependencies in `pyproject.toml`, regenerate the pins from a fresh Python 3.11
+environment (the oldest supported):
+
+```bash
+python3.11 -m venv /tmp/pins && /tmp/pins/bin/pip install .
+```
+
+```bash
+/tmp/pins/bin/pip freeze --exclude jarvis > requirements.txt
+```
+
+Then add any changed dev tools to `requirements-dev.txt` the same way.
 
 ## Failure handling
 
@@ -246,18 +270,28 @@ the build instead of silently changing what ships.
   secrets.
 - **Least-privilege container.** The runtime image is `python:3.13-slim` with only the
   virtualenv copied in, running as an unprivileged user (uid 10001).
-- **Least-privilege CI.** Workflows default to `contents: read`; only the release jobs that
-  need it get `contents: write` (GitHub Release) or `packages: write` (GHCR). Dependabot keeps
-  Python packages, Actions and the base image current.
+- **Dependency updates.** Dependabot proposes updates to Python packages and the base image.
 
 ## Testing
 
 ```bash
-uv run pytest --cov
+pytest --cov
 ```
 
-100 tests, 98% branch coverage, with an 85% floor enforced in CI. The suite never calls the
-real API, so it is fast (about 3 seconds), free, deterministic and needs no secrets in CI.
+263 tests, 98% branch coverage, and `pytest --cov` fails below 85%. The suite never calls the
+real API, so it is fast (about 6 seconds), free, deterministic and needs no secrets.
+55 of the tests need Postgres with pgvector: set `JARVIS_TEST_DATABASE_URL` to a scratch
+database to run them. Without it they are skipped and coverage falls below the floor. With Docker:
+
+```bash
+docker run -d --name jarvis-test-db -p 5432:5432 -e POSTGRES_USER=jarvis -e POSTGRES_PASSWORD=jarvis -e POSTGRES_DB=jarvis_test pgvector/pgvector:pg16
+```
+
+```bash
+export JARVIS_TEST_DATABASE_URL=postgresql://jarvis:jarvis@localhost:5432/jarvis_test
+```
+
+The mobile app has its own checks: `npm ci && npm run typecheck && npm test` in `mobile/`.
 
 | Layer           | What it covers                                                                  |
 |-----------------|---------------------------------------------------------------------------------|
@@ -269,13 +303,14 @@ real API, so it is fast (about 3 seconds), free, deterministic and needs no secr
 ## Development
 
 ```bash
-uv sync                                    # install, including dev tools
-uv run ruff check . && uv run ruff format --check .
-uv run mypy                                # strict mode
-uv run pytest --cov
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt -e .   # pinned dependencies and dev tools
+ruff check . && ruff format --check .
+mypy                                       # strict mode
+pytest --cov
 ```
 
-All four run in CI and must pass before merging.
+Nothing runs these automatically, so run all four before merging.
 
 ```text
 src/jarvis/
@@ -317,46 +352,16 @@ The JSON schema the model sees is generated from the model, and the registry val
 against it before the handler runs. Raise `ToolError` for failures the model should see and
 recover from. Add tests for the handler and for its validation errors.
 
-## CI/CD and releases
+## Docker image
 
-```mermaid
-flowchart LR
-    P["push to main<br/>or pull request"] --> CI
-    subgraph CI ["ci.yml"]
-        L["ruff lint + format<br/>mypy --strict"]
-        T["pytest + coverage<br/>Python 3.11 – 3.14"]
-        D["docker build<br/>+ smoke test"]
-    end
-    G["git tag vX.Y.Z"] --> R0
-    subgraph REL ["release.yml"]
-        R0["ci.yml<br/>(reused)"] --> B["tag == version?<br/>uv build"]
-        B --> GR["GitHub Release<br/>wheel + sdist"]
-        B --> IMG["image → GHCR"]
-    end
-```
-
-- **CI** runs on every push to `main` and every pull request: lint, strict type checks, the
-  test matrix on Python 3.11 to 3.14, and a Docker build that is started as a smoke test.
-  Superseded runs on the same branch are cancelled.
-- **Releases** are driven by tags. The release workflow reruns CI and refuses to publish
-  anything if the tag does not match the version in `pyproject.toml`. It then publishes the
-  wheel and sdist as a GitHub Release and pushes the image to
-  `ghcr.io/salman-khan03/jarvis-ai`, tagged with the version (`0.2.0` and `0.2`).
-
-To cut a release:
+One image holds the command line, the API and the website. Build it, then chat in the terminal:
 
 ```bash
-uv version --bump minor
+docker build -t jarvis .
 ```
 
 ```bash
-git commit -am "Release v$(uv version --short)" && git tag "v$(uv version --short)" && git push --follow-tags
-```
-
-Run the released image:
-
-```bash
-docker run --rm -it -e GROQ_API_KEY -v jarvis-home:/home/jarvis/.jarvis ghcr.io/salman-khan03/jarvis-ai
+docker run --rm -it -e GROQ_API_KEY -v jarvis-home:/home/jarvis/.jarvis jarvis jarvis
 ```
 
 ## Deploying to Vercel
@@ -371,7 +376,7 @@ One Vercel project serves everything from one URL:
 `index.py` builds the combined app (`jarvis.web.create_web_app`); `vercel.json` sets the
 function's maximum duration and keeps the phone app, tests and unused library files out of the
 bundle, which must stay under Vercel's 500 MB Python limit. Run the same app locally with
-`uv run uvicorn index:app --port 8000`.
+`uvicorn index:app --port 8000`.
 
 1. Push the repo to GitHub, then in Vercel choose **Add New → Project** and import it. Vercel
    detects the Python app from `index.py`; no build settings are needed.
@@ -397,7 +402,7 @@ long-lived servers.
 - **Recall is keyword matching,** not semantic search.
 - **The note store is single-process.** Every operation reads and rewrites the whole file
   with no locking, which is fine for personal use but not for concurrent writers.
-- **The live API is not exercised in CI;** the wire format is verified against canned
+- **The live API is not exercised by the tests;** the wire format is verified against canned
   responses instead.
 - **Not published to PyPI.** Install from source or use the container image.
 

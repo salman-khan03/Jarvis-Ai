@@ -1,6 +1,6 @@
 """Streamlit entry point at the repo root, where Streamlit looks by default.
 
-Runs the website in app/streamlit_app.py:  uv run streamlit run streamlit_app.py
+Runs the website in app/streamlit_app.py:  streamlit run streamlit_app.py
 """
 
 import runpy
