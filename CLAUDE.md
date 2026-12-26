@@ -9,8 +9,10 @@ environment or a `.env` file, which `cli.entry` loads.
 - Test: `pytest --cov` (coverage must stay at or above 85%). Set `JARVIS_TEST_DATABASE_URL` to a
   scratch Postgres database with pgvector, or the database tests skip and coverage falls short.
 - Lint and types: `ruff check . && ruff format --check . && mypy`
+- Benchmark: `python -m jarvis.bench retrieval` (no key). Run it when search, chunking or embeddings
+  change, and update the README table. Never edit the test data to raise a score.
 
-All three must pass before a change is done. There is no CI, so run them yourself.
+Lint, types and tests must pass before a change is done. There is no CI, so run them yourself.
 
 ## Rules
 
