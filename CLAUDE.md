@@ -10,7 +10,7 @@ environment or a `.env` file, which `cli.entry` loads.
   scratch Postgres database with pgvector, or the database tests skip and coverage falls short.
 - Lint and types: `ruff check . && ruff format --check . && mypy`
 
-All three must pass before a change is done; CI runs the same commands.
+All three must pass before a change is done. There is no CI, so run them yourself.
 
 ## Rules
 
@@ -22,7 +22,7 @@ All three must pass before a change is done; CI runs the same commands.
 - Validate every tool input with its pydantic model before running the handler.
 - When dependencies change in `pyproject.toml`, regenerate the pins: `requirements.txt` is
   `pip freeze --exclude jarvis` from a fresh Python 3.11 venv after `pip install .`, and
-  `requirements-dev.txt` adds the dev tools. CI, Docker, Vercel and the dev container install from them.
+  `requirements-dev.txt` adds the dev tools. Docker, Vercel and the dev container install from them.
 
 ## Deployment
 

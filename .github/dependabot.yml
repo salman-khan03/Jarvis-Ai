@@ -8,17 +8,12 @@ updates:
       python-dependencies:
         patterns: ["*"]
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
     ignore:
       # New Python versions come out before every dependency has wheels for them, which breaks
-      # the image build. Move to one by hand, together with the test matrix in ci.yml.
+      # the image build. Move to one by hand, after checking that the image builds.
       - dependency-name: "python"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]

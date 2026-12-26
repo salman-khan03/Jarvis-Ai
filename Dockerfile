@@ -1,5 +1,5 @@
 # One image for every server: the API (default) and the Streamlit website (`jarvis-web`).
-# For running locally or self-hosting; production runs on Vercel (index.py). CI builds and smoke-tests it.
+# For running locally or self-hosting; production runs on Vercel (index.py).
 FROM python:3.13-slim
 
 ENV PIP_NO_CACHE_DIR=1 \
